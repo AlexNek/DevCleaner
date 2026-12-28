@@ -1,0 +1,179 @@
+<Window x:Class="DevCleaner.UI.Views.CleanupConfirmationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="Confirm cleanup"
+        Icon="pack://application:,,,/Assets/DevCleaner.ico"
+        Height="620"
+        Width="720"
+        MinHeight="420"
+        MinWidth="560"
+        Background="{StaticResource DcPageBackgroundBrush}"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <ui:SymbolIcon Symbol="Broom24"
+                                   FontSize="20"
+                                   Foreground="{StaticResource DcAccentBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                    <TextBlock Text="Review the explicit actions before anything changes"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Margin="0,0,0,10"
+                           Style="{StaticResource DcCaptionStyle}"
+                           Text="Nothing happens without this confirmation. Every item is revalidated immediately before acting: root containment, exclusions, protected content, reparse points and changes since scanning." />
+
+                <Border Style="{StaticResource DcCardStyle}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <ui:SymbolIcon Symbol="Info24"
+                                           FontSize="15"
+                                           Foreground="{StaticResource DcAccentBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                            <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="Planned actions" />
+                        </StackPanel>
+                        <TextBlock Margin="0,2,0,0" Text="{Binding ArchiveBreakdown}" />
+                        <TextBlock Margin="0,2,0,0" Text="{Binding RecycleBreakdown}" />
+                        <TextBlock Margin="0,2,0,0" Text="{Binding PermanentBreakdown}" />
+                        <TextBlock Margin="0,6,0,0" FontWeight="SemiBold">
+                            <Run Text="Total measured size: " /><Run Text="{Binding TotalSizeText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,4,0,0"
+                                   Style="{StaticResource DcCaptionStyle}"
+                                   Text="{Binding CoveredNestedText}"
+                                   Visibility="{Binding HasCoveredNested, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCardStyle}"
+                        Visibility="{Binding HasArchiveActions, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <ui:SymbolIcon Symbol="Archive24"
+                                           FontSize="15"
+                                           Foreground="{StaticResource DcArchiveBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                            <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="Archive destination" />
+                        </StackPanel>
+                        <TextBlock Margin="0,2,0,0" TextWrapping="Wrap" Text="{Binding ArchiveDirectory}" />
+                        <TextBlock Margin="0,4,0,0"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource DcDangerBrush}"
+                                   Text="{Binding ArchiveValidationError}"
+                                   Visibility="{Binding HasArchiveValidationError, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Margin="0,4,0,0"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource DcWarningBrush}"
+                                   Text="{Binding SpaceNote}"
+                                   Visibility="{Binding HasSpaceNote, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCardStyle}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <ui:SymbolIcon Symbol="ShieldCheckmark24"
+                                           FontSize="15"
+                                           Foreground="{StaticResource DcSuccessBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                            <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="What to expect" />
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap"
+                                   Foreground="{StaticResource DcTextSecondaryBrush}"
+                                   Text="Recycled items are recoverable from the Recycle Bin; recycled volume does not necessarily free disk space immediately. Archive moves may be on the same volume, so they may not free space either. No forced unlocks: changed, protected or blocked items are skipped and reported, and a partial failure never rolls back items that already succeeded." />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCardStyle}"
+                        Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <ui:SymbolIcon Symbol="Warning24"
+                                           FontSize="15"
+                                           Foreground="{StaticResource DcWarningBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                            <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="Warnings for selected findings" />
+                        </StackPanel>
+                        <ItemsControl ItemsSource="{Binding Warnings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Margin="0,2,0,0"
+                                               TextWrapping="Wrap"
+                                               Foreground="{StaticResource DcWarningBrush}"
+                                               Text="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource DcDangerSoftBrush}"
+                        BorderBrush="{StaticResource DcDangerBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12"
+                        Visibility="{Binding RequiresPermanentAcknowledgment, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <ui:SymbolIcon Symbol="Warning24"
+                                           FontSize="16"
+                                           Foreground="{StaticResource DcDangerBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                            <TextBlock FontWeight="SemiBold"
+                                       Foreground="{StaticResource DcDangerBrush}"
+                                       VerticalAlignment="Center"
+                                       Text="Permanent deletion requires a separate acknowledgment" />
+                        </StackPanel>
+                        <TextBlock Margin="0,2,0,0"
+                                   TextWrapping="Wrap"
+                                   Text="Permanently deleted items do not go to the Recycle Bin and cannot be recovered." />
+                        <CheckBox Margin="0,8,0,0"
+                                  Content="I understand these items will be permanently deleted and cannot be recovered."
+                                  IsChecked="{Binding PermanentAcknowledged, Mode=TwoWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <ui:Button Style="{StaticResource DcToolbarButtonStyle}"
+                       Padding="16,6"
+                       Icon="{ui:SymbolIcon Dismiss24}"
+                       Content="Cancel"
+                       IsCancel="True"
+                       Click="OnCancelClick" />
+            <ui:Button Style="{StaticResource DcToolbarButtonStyle}"
+                       Margin="8,0,0,0"
+                       Padding="16,6"
+                       Appearance="Primary"
+                       Icon="{ui:SymbolIcon Checkmark24}"
+                       Content="Confirm cleanup"
+                       IsDefault="True"
+                       IsEnabled="{Binding CanConfirm}"
+                       Click="OnConfirmClick" />
+        </StackPanel>
+    </Grid>
+</Window>

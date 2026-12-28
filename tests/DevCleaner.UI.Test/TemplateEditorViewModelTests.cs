@@ -1,0 +1,318 @@
+using DevCleaner.Application;
+using DevCleaner.Domain;
+using DevCleaner.UI.Test.Fakes;
+using DevCleaner.UI.ViewModels;
+using FluentAssertions;
+using Xunit;
+
+namespace DevCleaner.UI.Test;
+
+public sealed class TemplateEditorViewModelTests
+{
+    [Fact]
+    public void Load_populates_templates_selects_the_first_and_shows_built_in_fields()
+    {
+        var vm = CreateLoaded();
+
+        vm.Templates.Select(item => item.DisplayName).Should()
+            .Equal(".NET / C# (built-in)", "JavaScript / TypeScript (built-in)", "My cache (user)");
+        vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
+        vm.IsEditable.Should().BeFalse();
+        vm.ScopeOptions.Should().BeSameAs(ScopeOption.All);
+        vm.DecisionOptions.Should().BeSameAs(DecisionOption.All);
+        vm.Name.Should().Be(".NET / C#");
+        vm.Description.Should().Be("Build outputs.");
+        vm.CandidateDirectoryNamesText.Should().Be("bin, obj");
+        vm.MarkerPatternsText.Should().Be("*.csproj, *.sln");
+        vm.ExcludedNamesText.Should().BeEmpty();
+        vm.Warning.Should().Be("Build outputs may be regenerated.");
+        vm.Consequence.Should().Be("Requires rebuild.");
+        vm.Scope.Should().Be(TemplateScope.DirectProjectChild);
+        vm.SuggestedDecision.Should().Be(CleanupDecision.Recycle);
+        vm.IsBuildArtifact.Should().BeTrue();
+        vm.IsDependencyFolder.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Selecting_templates_updates_fields_and_editability()
+    {
+        var vm = CreateLoaded();
+
+        vm.SelectedTemplate = vm.Templates[1];
+
+        vm.IsEditable.Should().BeFalse();
+        vm.Name.Should().Be("JavaScript / TypeScript");
+        vm.CandidateDirectoryNamesText.Should().Be("node_modules");
+        vm.MarkerPatternsText.Should().Be("package.json");
+        vm.IsDependencyFolder.Should().BeTrue();
+
+        vm.SelectedTemplate = vm.Templates[2];
+
+        vm.IsEditable.Should().BeTrue();
+        vm.Name.Should().Be("My cache");
+        vm.Description.Should().Be("User cache folders.");
+        vm.CandidateDirectoryNamesText.Should().Be("cache");
+        vm.MarkerPatternsText.Should().Be("custom.marker");
+        vm.Warning.Should().BeEmpty();
+        vm.Consequence.Should().BeEmpty();
+        vm.IsDependencyFolder.Should().BeFalse();
+        vm.IsBuildArtifact.Should().BeTrue();
+
+        vm.SelectedTemplate = null;
+
+        vm.IsEditable.Should().BeFalse();
+        vm.Name.Should().BeEmpty();
+        vm.Description.Should().BeEmpty();
+        vm.CandidateDirectoryNamesText.Should().BeEmpty();
+        vm.MarkerPatternsText.Should().BeEmpty();
+        vm.ExcludedNamesText.Should().BeEmpty();
+        vm.Warning.Should().BeEmpty();
+        vm.Consequence.Should().BeEmpty();
+        vm.Scope.Should().Be(TemplateScope.DirectProjectChild);
+        vm.SuggestedDecision.Should().Be(CleanupDecision.Recycle);
+        vm.IsBuildArtifact.Should().BeTrue();
+        vm.IsDependencyFolder.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Load_preserves_the_selected_template_and_falls_back_to_the_first()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+        vm.SelectedTemplate = vm.Templates[2];
+
+        vm.Load();
+        vm.SelectedTemplate!.Template.Id.Should().Be("user-a");
+        vm.Name.Should().Be("My cache");
+
+        harness.Rules.UserTemplates.Clear();
+        vm.Load();
+
+        vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
+        vm.Name.Should().Be(".NET / C#");
+        vm.Templates.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void NewTemplate_appends_an_editable_template_with_defaults_without_saving()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+
+        vm.NewTemplateCommand.Execute(null);
+
+        vm.Templates.Should().HaveCount(4);
+        vm.SelectedTemplate.Should().BeSameAs(vm.Templates[3]);
+        vm.SelectedTemplate!.Template.Id.Should().StartWith("user-");
+        vm.SelectedTemplate.Template.Id.Should().NotBe("user-a");
+        vm.IsEditable.Should().BeTrue();
+        vm.Name.Should().Be("New template");
+        vm.Description.Should().BeEmpty();
+        vm.CandidateDirectoryNamesText.Should().BeEmpty();
+        vm.MarkerPatternsText.Should().BeEmpty();
+        vm.ExcludedNamesText.Should().BeEmpty();
+        vm.Warning.Should().BeEmpty();
+        vm.Consequence.Should().BeEmpty();
+        vm.Scope.Should().Be(TemplateScope.DirectProjectChild);
+        vm.SuggestedDecision.Should().Be(CleanupDecision.Recycle);
+        vm.IsBuildArtifact.Should().BeTrue();
+        vm.IsDependencyFolder.Should().BeFalse();
+        vm.StatusMessage.Should().Be("New user template created; edit it and save to keep it.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void DuplicateTemplate_requires_a_selection_and_creates_an_editable_copy()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+        vm.SelectedTemplate = null;
+
+        vm.DuplicateTemplateCommand.Execute(null);
+
+        vm.StatusMessage.Should().Be("Select a template to duplicate.");
+        vm.Templates.Should().HaveCount(3);
+
+        vm.SelectedTemplate = vm.Templates[0];
+        vm.DuplicateTemplateCommand.Execute(null);
+
+        vm.Templates.Should().HaveCount(4);
+        var copy = vm.SelectedTemplate!;
+        copy.Should().BeSameAs(vm.Templates[3]);
+        copy.Template.Id.Should().StartWith("user-");
+        copy.Template.Id.Should().NotBe("dotnet");
+        copy.Template.Name.Should().Be(".NET / C# (copy)");
+        copy.Template.IsBuiltIn.Should().BeFalse();
+        vm.IsEditable.Should().BeTrue();
+        vm.Name.Should().Be(".NET / C# (copy)");
+        vm.CandidateDirectoryNamesText.Should().Be("bin, obj");
+        vm.MarkerPatternsText.Should().Be("*.csproj, *.sln");
+        vm.Warning.Should().Be("Build outputs may be regenerated.");
+        vm.Consequence.Should().Be("Requires rebuild.");
+        vm.StatusMessage.Should().Be("Duplicated into an editable user template; save to keep it.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void SaveTemplate_handles_missing_selection_built_ins_and_validation_errors()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+        vm.SelectedTemplate = null;
+        vm.SaveTemplateCommand.Execute(null);
+        vm.StatusMessage.Should().Be("Select a template to save.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0);
+
+        vm.SelectedTemplate = vm.Templates[0];
+        vm.SaveTemplateCommand.Execute(null);
+        vm.StatusMessage.Should().Be("Built-in templates are read-only; duplicate it into a user template first.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0);
+
+        vm.SelectedTemplate = vm.Templates[2];
+        vm.Name = "   ";
+        vm.CandidateDirectoryNamesText = "  , ; ";
+        vm.SaveTemplateCommand.Execute(null);
+
+        vm.StatusMessage.Should().Be("Name is required. A template needs at least one candidate directory name.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0);
+        vm.SelectedTemplate.Template.Id.Should().Be("user-a");
+    }
+
+    [Fact]
+    public void SaveTemplate_trims_splits_updates_the_list_and_saves()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+        vm.SelectedTemplate = vm.Templates[2];
+        vm.Name = "  My cache  ";
+        vm.Description = "  Cache dirs.  ";
+        vm.CandidateDirectoryNamesText = " cache ; temp,\n junk ;";
+        vm.MarkerPatternsText = "*.marker, marker.txt;";
+        vm.ExcludedNamesText = "keep,  , saved;";
+        vm.Warning = "  Careful.  ";
+        vm.Consequence = "  Regenerates.  ";
+        vm.Scope = TemplateScope.DescendantsWithinProject;
+        vm.SuggestedDecision = CleanupDecision.Archive;
+        vm.IsBuildArtifact = false;
+        vm.IsDependencyFolder = true;
+        vm.IsGeneratedOutput = true;
+        vm.RequiresOutputEvidence = true;
+
+        vm.SaveTemplateCommand.Execute(null);
+
+        harness.Rules.SaveUserTemplateCalls.Should().Be(1);
+        var saved = harness.Rules.SavedTemplates.Should().ContainSingle().Subject;
+        saved.Id.Should().Be("user-a");
+        saved.Name.Should().Be("My cache");
+        saved.Description.Should().Be("Cache dirs.");
+        saved.CandidateDirectoryNames.Should().Equal("cache", "temp", "junk");
+        saved.MarkerPatterns.Should().Equal("*.marker", "marker.txt");
+        saved.ExcludedNames.Should().Equal("keep", "saved");
+        saved.Warning.Should().Be("Careful.");
+        saved.Consequence.Should().Be("Regenerates.");
+        saved.Scope.Should().Be(TemplateScope.DescendantsWithinProject);
+        saved.SuggestedDecision.Should().Be(CleanupDecision.Archive);
+        saved.IsBuildArtifact.Should().BeFalse();
+        saved.IsDependencyFolder.Should().BeTrue();
+        saved.IsGeneratedOutput.Should().BeTrue();
+        saved.RequiresOutputEvidence.Should().BeTrue();
+        saved.IsBuiltIn.Should().BeFalse();
+        vm.Templates.Should().HaveCount(3);
+        vm.SelectedTemplate.Should().BeSameAs(vm.Templates[2]);
+        vm.SelectedTemplate!.Template.Should().BeSameAs(saved);
+        vm.Templates[2].DisplayName.Should().Be("My cache (user)");
+        vm.Name.Should().Be("My cache");
+        vm.CandidateDirectoryNamesText.Should().Be("cache, temp, junk");
+        vm.StatusMessage.Should().Be("Saved template 'My cache'.");
+    }
+
+    [Fact]
+    public void SaveTemplate_appends_a_new_user_template()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+        vm.NewTemplateCommand.Execute(null);
+        vm.Name = "Assets";
+        vm.CandidateDirectoryNamesText = "assets";
+
+        vm.SaveTemplateCommand.Execute(null);
+
+        harness.Rules.SaveUserTemplateCalls.Should().Be(1);
+        var saved = harness.Rules.SavedTemplates.Should().ContainSingle().Subject;
+        saved.Id.Should().StartWith("user-");
+        saved.Name.Should().Be("Assets");
+        saved.CandidateDirectoryNames.Should().Equal("assets");
+        vm.Templates.Should().HaveCount(4);
+        vm.SelectedTemplate!.Template.Should().BeSameAs(saved);
+        vm.StatusMessage.Should().Be("Saved template 'Assets'.");
+    }
+
+    [Fact]
+    public void DeleteTemplate_protects_built_ins_and_deletes_user_templates_after_confirmation()
+    {
+        var harness = new Harness();
+        var vm = harness.ViewModel;
+        vm.Load();
+
+        vm.DeleteTemplateCommand.Execute(null);
+
+        vm.StatusMessage.Should().Be("Built-in templates cannot be deleted.");
+        harness.Dialogs.Confirmations.Should().BeEmpty();
+        harness.Rules.DeletedTemplates.Should().BeEmpty();
+
+        vm.SelectedTemplate = vm.Templates[2];
+        harness.Dialogs.ConfirmResult = false;
+        vm.DeleteTemplateCommand.Execute(null);
+
+        harness.Dialogs.Confirmations.Should().ContainSingle();
+        harness.Dialogs.Confirmations[0].Title.Should().Be("Delete template");
+        harness.Dialogs.Confirmations[0].Message.Should().Be("Delete user template 'My cache'? Roots referencing it lose the rule.");
+        vm.Templates.Should().HaveCount(3);
+        harness.Rules.DeletedTemplates.Should().BeEmpty();
+
+        vm.SelectedTemplate = null;
+        vm.DeleteTemplateCommand.Execute(null);
+        harness.Dialogs.Confirmations.Should().ContainSingle();
+
+        harness.Dialogs.ConfirmResult = true;
+        vm.SelectedTemplate = vm.Templates[2];
+        vm.DeleteTemplateCommand.Execute(null);
+
+        harness.Rules.DeletedTemplates.Should().Equal("user-a");
+        vm.Templates.Should().HaveCount(2);
+        vm.SelectedTemplate.Should().BeSameAs(vm.Templates[0]);
+        vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
+        vm.Name.Should().Be(".NET / C#");
+        vm.StatusMessage.Should().Be("Deleted template 'My cache'.");
+        harness.Rules.UserTemplates.Should().BeEmpty();
+    }
+
+    private static TemplateEditorViewModel CreateLoaded()
+    {
+        var vm = new TemplateEditorViewModel(
+            new RuleAuthoringHandler(InMemoryRuleStore.WithDotnetAndRules()),
+            new FakeDialogService());
+        vm.Load();
+        return vm;
+    }
+
+    private sealed class Harness
+    {
+        public InMemoryRuleStore Rules { get; } = InMemoryRuleStore.WithDotnetAndRules();
+
+        public FakeDialogService Dialogs { get; } = new();
+
+        public TemplateEditorViewModel ViewModel { get; }
+
+        public Harness()
+        {
+            ViewModel = new TemplateEditorViewModel(new RuleAuthoringHandler(Rules), Dialogs);
+        }
+    }
+}

@@ -1,0 +1,87 @@
+<Window x:Class="DevCleaner.UI.Views.AboutDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="About DevCleaner"
+        Icon="pack://application:,,,/Assets/DevCleaner.ico"
+        Width="420"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{StaticResource DcPageBackgroundBrush}"
+        WindowStartupLocation="CenterOwner">
+
+    <StackPanel Margin="24">
+        <!--  App identity  -->
+        <StackPanel HorizontalAlignment="Center">
+            <Image Width="64" Height="64" Source="pack://application:,,,/Assets/DevCleaner.ico" />
+            <TextBlock x:Name="AppNameText"
+                       Margin="0,12,0,0"
+                       HorizontalAlignment="Center"
+                       FontSize="20"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource DcTextPrimaryBrush}" />
+            <TextBlock x:Name="VersionText"
+                       Margin="0,4,0,0"
+                       HorizontalAlignment="Center"
+                       FontSize="13"
+                       Foreground="{StaticResource DcTextSecondaryBrush}" />
+        </StackPanel>
+
+        <!--  Description  -->
+        <TextBlock Margin="0,20,0,0"
+                   HorizontalAlignment="Center"
+                   FontSize="12"
+                   Foreground="{StaticResource DcTextSecondaryBrush}"
+                   Text="Finds and removes reproducible build artifacts and development caches beneath your saved root folders — nothing changes until you confirm cleanup."
+                   TextAlignment="Center"
+                   TextWrapping="Wrap" />
+
+        <!--  Links  -->
+        <TextBlock Margin="0,16,0,0"
+                   HorizontalAlignment="Center"
+                   FontSize="12"
+                   Foreground="{StaticResource DcTextPrimaryBrush}">
+            <Hyperlink x:Name="RepoLink" Click="RepoLink_Click">
+                <Run x:Name="RepoLinkText" />
+            </Hyperlink>
+        </TextBlock>
+
+        <!--  Update status  -->
+        <StackPanel Margin="0,16,0,0">
+            <TextBlock x:Name="UpdateStatusText"
+                       HorizontalAlignment="Center"
+                       FontSize="12"
+                       Foreground="{StaticResource DcTextSecondaryBrush}"
+                       Text="Checking for updates…"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+            <StackPanel HorizontalAlignment="Center" Orientation="Horizontal">
+                <!--  Check for updates  -->
+                <ui:Button x:Name="CheckForUpdatesButton"
+                           Margin="0,8,4,0"
+                           Icon="{ui:SymbolIcon ArrowSync16}"
+                           Content="Check for updates"
+                           Click="CheckForUpdatesClick" />
+                <!--  Update now (shown when an update is available)  -->
+                <ui:Button x:Name="UpdateNowButton"
+                           Margin="4,8,0,0"
+                           Appearance="Primary"
+                           Icon="{ui:SymbolIcon ArrowDownload24}"
+                           Content="Update now"
+                           Visibility="Collapsed"
+                           Click="UpdateNowClick" />
+            </StackPanel>
+        </StackPanel>
+
+        <!--  Close  -->
+        <ui:Button Width="90"
+                   Margin="0,16,0,0"
+                   HorizontalAlignment="Center"
+                   Appearance="Primary"
+                   Content="Close"
+                   IsDefault="True"
+                   Click="CloseClick" />
+    </StackPanel>
+</Window>

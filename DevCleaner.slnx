@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DevCleaner.Domain/DevCleaner.Domain.csproj" />
+    <Project Path="src/DevCleaner.Application/DevCleaner.Application.csproj" />
+    <Project Path="src/DevCleaner.Infrastructure/DevCleaner.Infrastructure.csproj" />
+    <Project Path="src/DevCleaner.UI/DevCleaner.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DevCleaner.Domain.Test/DevCleaner.Domain.Test.csproj" />
+    <Project Path="tests/DevCleaner.Application.Test/DevCleaner.Application.Test.csproj" />
+    <Project Path="tests/DevCleaner.Infrastructure.Test/DevCleaner.Infrastructure.Test.csproj" />
+    <Project Path="tests/DevCleaner.UI.Test/DevCleaner.UI.Test.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>CS1591</NoWarn>
+    <LangVersion>latest</LangVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- GitVersion.MsBuild 6.x sets $(AssemblyVersion), $(FileVersion), and
+         $(InformationalVersion) as MSBuild properties, then the SDK emits them
+         as [assembly:] attributes via the standard GenerateAssemblyInfo target.
+         Do NOT disable GenerateAssembly*Attribute — that silently produces
+         assemblies with version 0.0.0.0, which causes WPF BAML pack-URI
+         mismatches and a startup crash (FileNotFoundException). -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      GitVersion.MsBuild 6.x: must match the GitVersion.Tool 6.x used in CI.
+      Requires dotnet msbuild (the gittools/actions setup step pins the same major).
+    -->
+    <PackageReference Include="GitVersion.MsBuild" Version="6.8.2" PrivateAssets="All" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,198 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+using DevCleaner.Application;
+using DevCleaner.Domain;
+using DevCleaner.Infrastructure;
+using DevCleaner.UI.Services;
+using DevCleaner.UI.ViewModels;
+using DevCleaner.UI.Views;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Serilog;
+
+namespace DevCleaner.UI;
+
+public partial class App : System.Windows.Application
+{
+    private ServiceProvider? _services;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        try
+        {
+            var paths = ResolveStoragePaths(e.Args);
+            paths.EnsureDirectories();
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.File(paths.LogFilePath, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14)
+                .CreateLogger();
+            var configuration = BuildConfiguration();
+            var services = new ServiceCollection();
+            services.AddLogging(builder => builder.AddSerilog(Log.Logger, dispose: false));
+            ConfigureServices(services, paths, configuration);
+            _services = services.BuildServiceProvider();
+            var window = _services.GetRequiredService<MainWindow>();
+            MainWindow = window;
+            window.Show();
+            ScheduleStartupUpdateCheck(_services.GetRequiredService<IUpdateService>());
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Application startup failed");
+            MessageBox.Show($"DevCleaner could not start: {ex.Message}", "DevCleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        try
+        {
+            _services?.Dispose();
+        }
+        finally
+        {
+            Log.CloseAndFlush();
+        }
+
+        base.OnExit(e);
+    }
+
+    /// <summary>
+    /// Resolves the data layout: <c>--data-dir &lt;path&gt;</c> keeps settings, profiles, sessions,
+    /// history and logs in the given directory for an isolated or portable run; otherwise the
+    /// per-user local application data layout is used.
+    /// </summary>
+    private static StoragePaths ResolveStoragePaths(string[] args)
+    {
+        var index = Array.FindIndex(args, arg => string.Equals(arg, "--data-dir", StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return StoragePaths.CreateDefault();
+        }
+
+        if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]))
+        {
+            throw new ArgumentException("--data-dir requires a directory path.");
+        }
+
+        return new StoragePaths(Path.GetFullPath(args[index + 1]));
+    }
+
+    /// <summary>
+    /// Loads application settings shipped beside the executable. The update feed URL is
+    /// published later; until then <c>Update:Url</c> stays empty in <c>appsettings.json</c>
+    /// and can be supplied per machine with the <c>Update__Url</c> environment variable.
+    /// </summary>
+    private static IConfiguration BuildConfiguration()
+    {
+        return new ConfigurationBuilder()
+               .SetBasePath(AppContext.BaseDirectory)
+               .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+               .AddEnvironmentVariables()
+               .Build();
+    }
+
+    private static void ConfigureServices(IServiceCollection services, StoragePaths paths, IConfiguration configuration)
+    {
+        services.AddSingleton(paths);
+        services.AddSingleton(configuration);
+        services.AddSingleton<IClock, SystemClock>();
+        services.AddSingleton<IFileSystemEnumerator, FileSystemEnumerator>();
+        services.AddSingleton<ISystemEnvironment, SystemEnvironment>();
+        services.AddSingleton<IShellService, ShellService>();
+        services.AddSingleton<IApplicationLifetime, WpfApplicationLifetime>();
+        services.AddSingleton<IUpdateService>(provider => new UpdateService(
+            provider.GetRequiredService<ILogger<UpdateService>>(),
+            configuration["Update:Url"] ?? string.Empty,
+            provider.GetRequiredService<IApplicationLifetime>()));
+        services.AddSingleton<IRecycleBin, WindowsRecycleBin>();
+        services.AddSingleton<IPermanentDeletionService, PermanentDeletionService>();
+        services.AddSingleton<IArchiveService, ArchiveService>();
+        services.AddSingleton<IReportExporter, ReportExporter>();
+        services.AddSingleton<IRuleStore>(provider => new JsonRuleStore(
+            paths.TemplatesDirectory,
+            paths.RulesDirectory,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Rules")));
+        services.AddSingleton<IProfileStore>(provider => new JsonProfileStore(
+            paths.ProfilesDirectory,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Profiles")));
+        services.AddSingleton<ISettingsStore>(provider => new JsonSettingsStore(
+            paths.SettingsFilePath,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Settings")));
+        services.AddSingleton<IHistoryStore>(provider => new JsonHistoryStore(
+            paths.HistoryDirectory,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("History")));
+        services.AddSingleton<IScanSessionStore>(provider =>
+        {
+            var settingsStore = provider.GetRequiredService<ISettingsStore>();
+            return new JsonScanSessionStore(
+                () => ResolveSessionsDirectory(settingsStore.Load(), paths),
+                provider.GetRequiredService<ILoggerFactory>().CreateLogger("Sessions"));
+        });
+        services.AddSingleton<IScanIndexStore>(provider =>
+        {
+            var settingsStore = provider.GetRequiredService<ISettingsStore>();
+            return new GzipJsonScanIndexStore(
+                () => ResolveSessionsDirectory(settingsStore.Load(), paths),
+                provider.GetRequiredService<ILoggerFactory>().CreateLogger("ScanIndex"));
+        });
+
+        services.AddSingleton<ScanWorkflowHandler>();
+        services.AddSingleton<InvestigateHandler>();
+        services.AddSingleton<DecideHandler>();
+        services.AddSingleton<CleanupHandler>();
+        services.AddSingleton<HistoryHandler>();
+        services.AddSingleton<ProfileHandler>();
+        services.AddSingleton<RuleAuthoringHandler>();
+        services.AddSingleton<SettingsHandler>();
+        services.AddSingleton<ScanSessionHandler>();
+
+        services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<MainViewModel>();
+        services.AddSingleton<MainWindow>();
+    }
+
+    /// <summary>
+    /// Runs one silent update check shortly after startup so a check never competes with the
+    /// window coming up. Errors are logged and never shown — the banner reports a found update.
+    /// </summary>
+    private static void ScheduleStartupUpdateCheck(IUpdateService updateService)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                updateService.CheckForUpdates(reportErrors: false);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Startup update check failed");
+            }
+        });
+    }
+
+    private static string ResolveSessionsDirectory(UserSettings settings, StoragePaths paths)
+    {
+        return string.IsNullOrWhiteSpace(settings.DiscoverySessionDirectory)
+            ? paths.SessionsDirectory
+            : settings.DiscoverySessionDirectory;
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        Log.Error(e.Exception, "Unhandled UI exception");
+        MessageBox.Show(
+            $"An unexpected error occurred: {e.Exception.Message}",
+            "DevCleaner",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+        e.Handled = true;
+    }
+}

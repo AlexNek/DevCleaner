@@ -1,0 +1,477 @@
+using DevCleaner.Application;
+using DevCleaner.Domain;
+using DevCleaner.UI.Test.Fakes;
+using DevCleaner.UI.ViewModels;
+using FluentAssertions;
+using Xunit;
+
+namespace DevCleaner.UI.Test;
+
+public sealed class ProfileEditorViewModelTests
+{
+    [Fact]
+    public void Initialize_loads_profiles_and_activates_the_matching_profile()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        var activated = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => activated.Add(profile);
+
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "P2" });
+
+        harness.ViewModel.Profiles.Select(profile => profile.Id).Should().Equal("p1", "p2");
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p2");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Two");
+        harness.ViewModel.Fields.Roots.Select(root => root.Path).Should().Equal(@"C:\test\two");
+        harness.ViewModel.Fields.CustomRuleToggles.Should().ContainSingle(toggle => toggle.IsEnabled);
+        activated.Should().ContainSingle();
+        activated[0]!.Id.Should().Be("p2");
+    }
+
+    [Fact]
+    public void Initialize_falls_back_to_first_profile_when_active_id_is_missing()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "missing" });
+
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p1");
+        harness.ViewModel.Fields.ProfileName.Should().Be("One");
+        harness.ViewModel.Fields.Roots.Select(root => root.Path).Should().Equal(@"C:\test\one");
+    }
+
+    [Fact]
+    public void Initialize_creates_a_default_profile_when_store_is_empty()
+    {
+        var harness = new Harness();
+
+        harness.ViewModel.Initialize(new UserSettings());
+
+        harness.ProfileStore.SaveCalls.Should().Be(1);
+        harness.ViewModel.Profiles.Should().ContainSingle();
+        harness.ViewModel.Profiles[0].Name.Should().Be("Default");
+        harness.ViewModel.Profiles[0].Id.Should().NotBeNullOrWhiteSpace();
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(harness.ViewModel.Profiles[0]);
+        harness.ViewModel.Fields.ProfileName.Should().Be("Default");
+        harness.ViewModel.Fields.Roots.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EditProfile_opens_the_profile_editor_for_the_loaded_profile()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+
+        harness.ViewModel.EditProfileCommand.Execute(null);
+
+        harness.Dialogs.ProfileEditorWindows.Should().ContainSingle().Which.Should().BeSameAs(harness.ViewModel);
+    }
+
+    [Fact]
+    public void EditProfile_does_nothing_without_a_loaded_profile()
+    {
+        var harness = new Harness();
+
+        harness.ViewModel.EditProfileCommand.Execute(null);
+
+        harness.Dialogs.ProfileEditorWindows.Should().BeEmpty();
+        harness.ViewModel.Fields.StatusMessage.Should().Be("No profile selected.");
+    }
+
+    [Fact]
+    public void SaveCurrent_persists_replaces_the_list_entry_and_raises_events()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var saved = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => saved.Add(profile);
+        harness.ViewModel.Fields.ProfileName = "Renamed";
+        harness.ViewModel.Fields.AgeThresholdDaysText = "15";
+
+        var result = harness.ViewModel.SaveCurrent();
+
+        result.Should().NotBeNull();
+        result!.Id.Should().Be("p1");
+        result.Name.Should().Be("Renamed");
+        result.AgeThresholdDays.Should().Be(15);
+        harness.ProfileStore.SaveCalls.Should().Be(2);
+        harness.ProfileStore.SavedProfiles.Should().HaveCount(2);
+        harness.ProfileStore.SavedProfiles[1].Should().BeSameAs(result);
+        harness.ViewModel.Profiles.Should().ContainSingle();
+        harness.ViewModel.Profiles[0].Should().BeSameAs(result);
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(result);
+        harness.ViewModel.Fields.StatusMessage.Should().Be("Saved profile 'Renamed'.");
+        saved.Should().ContainSingle();
+        saved[0].Should().BeSameAs(result);
+    }
+
+    [Fact]
+    public void SaveCurrent_returns_null_when_no_profile_is_loaded()
+    {
+        var harness = new Harness();
+
+        harness.ViewModel.CurrentProfile().Should().BeNull();
+        harness.ViewModel.SaveCurrent().Should().BeNull();
+        harness.ViewModel.Fields.StatusMessage.Should().Be("No profile selected.");
+
+        harness.ViewModel.Fields.StatusMessage = string.Empty;
+        harness.ViewModel.SaveProfileCommand.Execute(null);
+
+        harness.ProfileStore.SaveCalls.Should().Be(0);
+        harness.ViewModel.Fields.StatusMessage.Should().Be("No profile selected.");
+    }
+
+    [Fact]
+    public void SaveProfile_persists_and_requests_close_only_when_the_save_succeeds()
+    {
+        var harness = new Harness();
+        var closeRequests = 0;
+        harness.ViewModel.CloseRequested += () => closeRequests++;
+
+        harness.ViewModel.SaveProfileCommand.Execute(null);
+
+        closeRequests.Should().Be(0);
+        harness.ProfileStore.SaveCalls.Should().Be(0);
+
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        harness.ViewModel.Fields.ProfileName = "Renamed";
+
+        harness.ViewModel.SaveProfileCommand.Execute(null);
+
+        closeRequests.Should().Be(1);
+        harness.ProfileStore.SavedProfiles[^1].Name.Should().Be("Renamed");
+    }
+
+    [Fact]
+    public void Selecting_another_profile_persists_the_loaded_one_and_loads_the_new_fields()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var activated = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => activated.Add(profile);
+        harness.ViewModel.Fields.ProfileName = "One edited";
+
+        harness.ViewModel.SelectedProfile = harness.ViewModel.Profiles[1];
+
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+        harness.ProfileStore.SavedProfiles.Should().HaveCount(3);
+        harness.ProfileStore.SavedProfiles[2].Id.Should().Be("p1");
+        harness.ProfileStore.SavedProfiles[2].Name.Should().Be("One edited");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Two");
+        harness.ViewModel.Fields.Roots.Select(root => root.Path).Should().Equal(@"C:\test\two");
+        activated.Should().ContainSingle();
+        activated[0]!.Id.Should().Be("p2");
+
+        harness.ViewModel.SelectedProfile = null;
+        activated.Should().ContainSingle();
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+    }
+
+    [Fact]
+    public void AddRoot_uses_the_picked_folder_and_RemoveRoot_updates_status()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+
+        harness.Dialogs.FolderToPick = null;
+        harness.ViewModel.AddRootCommand.Execute(null);
+        harness.ViewModel.Fields.Roots.Should().HaveCount(1);
+
+        harness.Dialogs.FolderToPick = @"C:\test\extra";
+        harness.ViewModel.AddRootCommand.Execute(null);
+        harness.ViewModel.Fields.Roots.Should().HaveCount(2);
+        harness.ViewModel.Fields.Roots[1].Path.Should().Be(@"C:\test\extra");
+        harness.ViewModel.Fields.StatusMessage.Should().Be(
+            @"Added root 'C:\test\extra'. Built-in templates are detected automatically; user templates can be enabled if needed.");
+        harness.ProfileStore.SaveCalls.Should().Be(2);
+        harness.ProfileStore.SavedProfiles[1].Roots.Select(root => root.Path).Should().Equal(@"C:\test\one", @"C:\test\extra");
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(harness.ProfileStore.SavedProfiles[1]);
+
+        harness.ViewModel.RemoveRootCommand.Execute(harness.ViewModel.Fields.Roots[1]);
+        harness.ViewModel.Fields.Roots.Should().ContainSingle();
+        harness.ViewModel.Fields.StatusMessage.Should().Be(@"Removed root 'C:\test\extra' from the profile.");
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+        harness.ProfileStore.SavedProfiles[2].Roots.Select(root => root.Path).Should().Equal(@"C:\test\one");
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(harness.ProfileStore.SavedProfiles[2]);
+
+        harness.ViewModel.RemoveRootCommand.Execute(null);
+        harness.ViewModel.Fields.Roots.Should().ContainSingle();
+        harness.ViewModel.Fields.StatusMessage.Should().Be(@"Removed root 'C:\test\extra' from the profile.");
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+    }
+
+    [Fact]
+    public void BrowseArchive_passes_the_current_value_and_updates_on_pick()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+
+        harness.Dialogs.FolderToPick = null;
+        harness.ViewModel.BrowseArchiveCommand.Execute(null);
+        harness.Dialogs.PickFolderInitials.Should().Equal((string?)null);
+        harness.ViewModel.Fields.ArchiveDirectory.Should().BeEmpty();
+
+        harness.Dialogs.FolderToPick = @"D:\test\archive";
+        harness.ViewModel.BrowseArchiveCommand.Execute(null);
+        harness.Dialogs.PickFolderInitials.Should().Equal(null, null);
+        harness.ViewModel.Fields.ArchiveDirectory.Should().Be(@"D:\test\archive");
+
+        harness.Dialogs.FolderToPick = null;
+        harness.ViewModel.BrowseArchiveCommand.Execute(null);
+        harness.Dialogs.PickFolderInitials.Should().Equal(null, null, @"D:\test\archive");
+        harness.ViewModel.Fields.ArchiveDirectory.Should().Be(@"D:\test\archive");
+    }
+
+    [Fact]
+    public void NewProfile_persists_the_loaded_profile_and_activates_the_new_one()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var activated = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => activated.Add(profile);
+        harness.ViewModel.Fields.ProfileName = "Edited";
+
+        harness.ViewModel.NewProfileCommand.Execute(null);
+
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+        harness.ProfileStore.SavedProfiles[1].Id.Should().Be("p1");
+        harness.ProfileStore.SavedProfiles[1].Name.Should().Be("Edited");
+        harness.ProfileStore.SavedProfiles[2].Name.Should().Be("New profile");
+        harness.ViewModel.Profiles.Should().HaveCount(2);
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(harness.ViewModel.Profiles[1]);
+        harness.ViewModel.Profiles[1].Name.Should().Be("New profile");
+        harness.ViewModel.Fields.ProfileName.Should().Be("New profile");
+        harness.ViewModel.Fields.Roots.Should().BeEmpty();
+        harness.ViewModel.Fields.StatusMessage.Should().Be("Created a new profile. Add roots and templates, then save.");
+        activated.Should().ContainSingle();
+        activated[0].Should().BeSameAs(harness.ViewModel.Profiles[1]);
+    }
+
+    [Fact]
+    public void DeleteProfile_cancels_when_declined_and_creates_a_default_when_store_becomes_empty()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var activated = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => activated.Add(profile);
+
+        harness.Dialogs.ConfirmResult = false;
+        harness.ViewModel.DeleteProfileCommand.Execute(null);
+
+        harness.Dialogs.Confirmations.Should().ContainSingle();
+        harness.Dialogs.Confirmations[0].Title.Should().Be("Delete profile");
+        harness.Dialogs.Confirmations[0].Message.Should().Be("Delete profile 'One'? This cannot be undone.");
+        harness.ViewModel.Profiles.Should().HaveCount(2);
+        harness.ProfileStore.SaveCalls.Should().Be(2);
+
+        harness.Dialogs.ConfirmResult = true;
+        harness.ViewModel.DeleteProfileCommand.Execute(null);
+
+        harness.Dialogs.Confirmations.Should().HaveCount(2);
+        harness.ViewModel.Profiles.Should().ContainSingle();
+        harness.ViewModel.Profiles[0].Id.Should().Be("p2");
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p2");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Two");
+        harness.ViewModel.Fields.StatusMessage.Should().Be("Deleted profile 'One'.");
+        harness.ProfileStore.Profiles.Select(profile => profile.Id).Should().Equal("p2");
+        activated.Should().ContainSingle();
+        activated[0]!.Id.Should().Be("p2");
+
+        harness.ViewModel.DeleteProfileCommand.Execute(null);
+
+        harness.Dialogs.Confirmations.Should().HaveCount(3);
+        harness.Dialogs.Confirmations[2].Message.Should().Be("Delete profile 'Two'? This cannot be undone.");
+        harness.ProfileStore.SaveCalls.Should().Be(3);
+        harness.ViewModel.Profiles.Should().ContainSingle();
+        harness.ViewModel.Profiles[0].Name.Should().Be("Default");
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(harness.ViewModel.Profiles[0]);
+        harness.ViewModel.Fields.ProfileName.Should().Be("Default");
+        harness.ViewModel.Fields.StatusMessage.Should().Be("Deleted profile 'Two'.");
+        harness.ProfileStore.Profiles.Should().ContainSingle(profile => profile.Name == "Default");
+        activated.Should().HaveCount(2);
+        activated[1]!.Name.Should().Be("Default");
+    }
+
+    [Fact]
+    public void DeleteProfile_does_nothing_without_a_selected_profile()
+    {
+        var harness = new Harness();
+
+        harness.ViewModel.DeleteProfileCommand.Execute(null);
+
+        harness.Dialogs.Confirmations.Should().BeEmpty();
+        harness.ViewModel.Profiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ApplyExternalProfile_replaces_the_entry_selects_it_and_updates_exclusions()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var activated = new List<Profile?>();
+        harness.ViewModel.ActiveProfileChanged += profile => activated.Add(profile);
+        var external = harness.ProfileStore.Profiles[0] with
+        {
+            Exclusions = [@"C:\test\one\keep"],
+        };
+
+        harness.ViewModel.ApplyExternalProfile(external);
+
+        harness.ViewModel.Profiles[0].Should().BeSameAs(external);
+        harness.ViewModel.SelectedProfile.Should().BeSameAs(external);
+        harness.ViewModel.Fields.ExclusionsText.Should().Be(@"C:\test\one\keep");
+        harness.ViewModel.Fields.ProfileName.Should().Be("One");
+        activated.Should().BeEmpty();
+        harness.ProfileStore.SaveCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void ApplyExternalProfile_rejects_null()
+    {
+        var harness = new Harness();
+
+        var act = () => harness.ViewModel.ApplyExternalProfile(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void RefreshRules_reloads_templates_and_rules_preserving_selection()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        harness.Rules.UserTemplates.Add(new CleanupTemplate
+        {
+            Id = "user-b",
+            Name = "Extra cache",
+            CandidateDirectoryNames = ["cache"],
+            MarkerPatterns = ["custom.marker"],
+        });
+        harness.Rules.CustomRules.Add(new CustomRule
+        {
+            Id = "rule-2",
+            Name = "Rule 2",
+            DirectoryName = "temp",
+        });
+
+        harness.ViewModel.RefreshRules();
+
+        harness.ViewModel.Fields.Roots[0].Templates.Select(template => template.TemplateId).Should()
+            .Equal("user-b", "user-a");
+        harness.ViewModel.Fields.Roots[0].EnabledTemplateIds.Should().BeEmpty();
+        harness.ViewModel.Fields.CustomRuleToggles.Select(toggle => toggle.RuleId).Should().Equal("rule-1", "rule-2");
+        harness.ViewModel.Fields.CustomRuleToggles[0].IsEnabled.Should().BeTrue();
+        harness.ViewModel.Fields.CustomRuleToggles[1].IsEnabled.Should().BeFalse();
+
+        harness.ViewModel.Fields.CustomRuleToggles[0].IsEnabled = false;
+        harness.ViewModel.RefreshRules();
+
+        harness.ViewModel.Fields.CustomRuleToggles[0].IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Initialize_and_RefreshRules_list_only_user_templates_regardless_of_hidden_built_ins()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        var settings = new UserSettings
+        {
+            ActiveProfileId = "p1",
+            HiddenBuiltInTemplateIds = ["javascript-typescript"],
+        };
+
+        harness.ViewModel.Initialize(settings);
+
+        harness.ViewModel.Fields.Roots[0].Templates.Select(template => template.TemplateId).Should().Equal("user-a");
+        harness.ViewModel.Fields.Roots[0].EnabledTemplateIds.Should().BeEmpty();
+
+        harness.ViewModel.RefreshRules();
+
+        harness.ViewModel.Fields.Roots[0].Templates.Select(template => template.TemplateId).Should().Equal("user-a");
+    }
+
+    [Fact]
+    public void AgeThresholdChanged_is_forwarded_from_the_fields()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+        var changes = 0;
+        harness.ViewModel.AgeThresholdChanged += () => changes++;
+
+        harness.ViewModel.Fields.AgeThresholdDaysText = "15";
+        changes.Should().Be(1);
+
+        harness.ViewModel.Fields.LoadProfile(Profile("p1", "One", @"C:\test\one") with { AgeThresholdDays = 20 });
+        changes.Should().Be(1);
+
+        harness.ViewModel.Fields.AgeThresholdDaysText = "21";
+        changes.Should().Be(2);
+    }
+
+    [Fact]
+    public void CurrentProfile_and_ParseAgeThresholdDays_reflect_the_field_values()
+    {
+        var harness = new Harness();
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ViewModel.Initialize(new UserSettings { ActiveProfileId = "p1" });
+
+        harness.ViewModel.ParseAgeThresholdDays().Should().BeNull();
+        harness.ViewModel.Fields.ProfileName = "Edited";
+        var current = harness.ViewModel.CurrentProfile();
+        current.Should().NotBeNull();
+        current!.Id.Should().Be("p1");
+        current.Name.Should().Be("Edited");
+        current.AgeThresholdDays.Should().BeNull();
+
+        harness.ViewModel.Fields.AgeThresholdDaysText = "42";
+
+        harness.ViewModel.ParseAgeThresholdDays().Should().Be(42);
+        harness.ViewModel.CurrentProfile()!.AgeThresholdDays.Should().Be(42);
+    }
+
+    private static Profile Profile(string id, string name, string rootPath)
+    {
+        return new Profile
+        {
+            Id = id,
+            Name = name,
+            Roots = [new RootConfiguration { Path = rootPath, EnabledTemplateIds = ["dotnet"] }],
+            CustomRuleIds = ["rule-1"],
+        };
+    }
+
+    private sealed class Harness
+    {
+        public InMemoryRuleStore Rules { get; } = InMemoryRuleStore.WithDotnetAndRules();
+
+        public InMemoryProfileStore ProfileStore { get; } = new();
+
+        public FakeDialogService Dialogs { get; } = new();
+
+        public ProfileEditorViewModel ViewModel { get; }
+
+        public Harness()
+        {
+            ViewModel = new ProfileEditorViewModel(
+                new ProfileHandler(ProfileStore),
+                new RuleAuthoringHandler(Rules),
+                Dialogs);
+        }
+    }
+}

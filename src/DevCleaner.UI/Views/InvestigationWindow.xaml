@@ -1,0 +1,279 @@
+<Window x:Class="DevCleaner.UI.Views.InvestigationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="Investigate finding"
+        Icon="pack://application:,,,/Assets/DevCleaner.ico"
+        Height="740"
+        Width="1120"
+        MinHeight="480"
+        MinWidth="760"
+        Background="{StaticResource DcPageBackgroundBrush}"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Style="{StaticResource DcCardStyle}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,4">
+                    <ui:SymbolIcon DockPanel.Dock="Left"
+                                   Symbol="Eye24"
+                                   FontSize="18"
+                                   Foreground="{StaticResource DcAccentBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding FolderPath}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap" />
+                </DockPanel>
+                <TextBlock Margin="0,0,0,8"
+                           Foreground="{StaticResource DcTextSecondaryBrush}"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Text="If this folder is a false positive, click Exclude below; it is skipped in future scans." />
+                <TextBlock Margin="0,0,0,2"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           Text="{Binding VerdictText}" />
+                <TextBlock Margin="0,1"
+                           TextWrapping="Wrap"
+                           Text="{Binding RuleText}" />
+                <TextBlock Margin="0,1"
+                           TextWrapping="Wrap"
+                           Text="{Binding EvidenceText}"
+                           Visibility="{Binding HasEvidence, Converter={StaticResource DcBoolToVis}}" />
+
+                <ItemsControl Margin="0,4,0,0"
+                              ItemsSource="{Binding Warnings}"
+                              Visibility="{Binding HasWarnings, Converter={StaticResource DcBoolToVis}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Margin="0,1"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource DcWarningBrush}"
+                                       Text="{Binding}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Margin="0,5,0,0"
+                           Style="{StaticResource DcCaptionStyle}"
+                           Text="{Binding StatsText}" />
+                <TextBlock Margin="0,1"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource DcTextSecondaryBrush}"
+                           Visibility="{Binding HasConsequence, Converter={StaticResource DcBoolToVis}}">
+                    <Run Text="Consequence: " FontWeight="SemiBold" /><Run Text="{Binding ConsequenceText, Mode=OneWay}" />
+                </TextBlock>
+
+                <ui:CardExpander Margin="0,8,0,0"
+                                 Header="Details"
+                                 IsExpanded="False"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0">
+                    <StackPanel>
+                        <TextBlock Margin="0,1"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding HasTemplateDescription, Converter={StaticResource DcBoolToVis}}">
+                            <Run Text="Rule description: " FontWeight="SemiBold" /><Run Text="{Binding TemplateDescriptionText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,1"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource DcWarningBrush}"
+                                   Visibility="{Binding HasRuleWarning, Converter={StaticResource DcBoolToVis}}">
+                            <Run Text="Rule caution: " FontWeight="SemiBold" /><Run Text="{Binding RuleWarningText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,1"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding VerificationText}"
+                                   Visibility="{Binding HasVerification, Converter={StaticResource DcBoolToVis}}" />
+                        <TextBlock Margin="0,1" TextWrapping="Wrap">
+                            <Run Text="Root: " FontWeight="SemiBold" /><Run Text="{Binding RootPath, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,1"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding HasProject, Converter={StaticResource DcBoolToVis}}">
+                            <Run Text="Project: " FontWeight="SemiBold" /><Run Text="{Binding ProjectText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,1"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding HasParent, Converter={StaticResource DcBoolToVis}}">
+                            <Run Text="Parent candidate: " FontWeight="SemiBold" /><Run Text="{Binding ParentText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,1" TextWrapping="Wrap">
+                            <Run Text="Decision: " FontWeight="SemiBold" /><Run Text="{Binding DecisionText, Mode=OneWay}" />
+                            <Run Text="   Status: " FontWeight="SemiBold" /><Run Text="{Binding StatusText, Mode=OneWay}" />
+                        </TextBlock>
+                    </StackPanel>
+                </ui:CardExpander>
+            </StackPanel>
+        </Border>
+
+        <TabControl Grid.Row="1" Margin="0,10,0,0" Style="{StaticResource DcTabControlStyle}">
+            <TabItem Header="Contents">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <WrapPanel Grid.Row="0" Margin="0,0,0,6">
+                        <ui:Button Style="{StaticResource DcSmallButtonStyle}"
+                                   Icon="{ui:SymbolIcon ArrowUp24}"
+                                   Content="Up"
+                                   Command="{Binding GoUpCommand}"
+                                   IsEnabled="{Binding CanGoUp}" />
+                        <ui:Button Style="{StaticResource DcSmallButtonStyle}"
+                                   Icon="{ui:SymbolIcon ArrowClockwise24}"
+                                   Content="Refresh"
+                                   Command="{Binding RefreshCommand}" />
+                        <ui:Button Style="{StaticResource DcSmallButtonStyle}"
+                                   Margin="0,0,10,0"
+                                   Icon="{ui:SymbolIcon FolderOpen24}"
+                                   Content="Open in Explorer"
+                                   Command="{Binding OpenContainingFolderCommand}" />
+                        <TextBlock Margin="0,0,0,4"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource DcTextSecondaryBrush}"
+                                   Text="{Binding CurrentPath}" />
+                    </WrapPanel>
+
+                    <TextBlock Grid.Row="1"
+                               Margin="0,0,0,6"
+                               Style="{StaticResource DcCaptionStyle}"
+                               Text="{Binding EntriesStatus}" />
+
+                    <DataGrid Grid.Row="2"
+                              Style="{StaticResource DcDataGridStyle}"
+                              ItemsSource="{Binding Entries}"
+                              IsReadOnly="True"
+                              SelectionMode="Single"
+                              EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*" />
+                            <DataGridTextColumn Header="Kind" Binding="{Binding KindText}" Width="Auto" />
+                            <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="Auto" />
+                            <DataGridTextColumn Header="Files" Binding="{Binding FileCountText}" Width="Auto" />
+                            <DataGridTextColumn Header="Age" Binding="{Binding AgeText}" Width="Auto" />
+                            <DataGridTextColumn Header="Last write" Binding="{Binding LastWriteText}" Width="Auto" />
+                            <DataGridTemplateColumn Header="Actions" Width="Auto">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Button Style="{StaticResource DcIconButtonStyle}"
+                                                       Appearance="Transparent"
+                                                       Icon="{ui:SymbolIcon Eye24}"
+                                                       ToolTip="Open"
+                                                       AutomationProperties.Name="Open"
+                                                       Command="{Binding DataContext.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding}" />
+                                            <ui:Button Style="{StaticResource DcIconButtonStyle}"
+                                                       Margin="4,0,0,0"
+                                                       Appearance="Transparent"
+                                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                                       ToolTip="Open containing folder"
+                                                       AutomationProperties.Name="Open containing folder"
+                                                       Command="{Binding DataContext.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding Path}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Largest files">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                        <ui:Button Style="{StaticResource DcSmallButtonStyle}"
+                                   Icon="{ui:SymbolIcon Search24}"
+                                   Content="Find largest files"
+                                   Command="{Binding LoadLargestFilesCommand}" />
+                        <TextBlock Margin="10,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Style="{StaticResource DcCaptionStyle}"
+                                   Text="{Binding LargestStatus}" />
+                    </StackPanel>
+
+                    <DataGrid Grid.Row="2"
+                              Style="{StaticResource DcDataGridStyle}"
+                              ItemsSource="{Binding LargestFiles}"
+                              IsReadOnly="True"
+                              SelectionMode="Single"
+                              EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="2.5*" />
+                            <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="Auto" />
+                            <DataGridTextColumn Header="Age" Binding="{Binding AgeText}" Width="Auto" />
+                            <DataGridTextColumn Header="Last write" Binding="{Binding LastWriteText}" Width="Auto" />
+                            <DataGridTemplateColumn Header="Actions" Width="Auto">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Button Style="{StaticResource DcIconButtonStyle}"
+                                                       Appearance="Transparent"
+                                                       Icon="{ui:SymbolIcon Eye24}"
+                                                       ToolTip="Open"
+                                                       AutomationProperties.Name="Open"
+                                                       Command="{Binding DataContext.OpenFileAtCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding Path}" />
+                                            <ui:Button Style="{StaticResource DcIconButtonStyle}"
+                                                       Margin="4,0,0,0"
+                                                       Appearance="Transparent"
+                                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                                       ToolTip="Open containing folder"
+                                                       AutomationProperties.Name="Open containing folder"
+                                                       Command="{Binding DataContext.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding Path}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <ui:Button DockPanel.Dock="Right"
+                       Style="{StaticResource DcToolbarButtonStyle}"
+                       Icon="{ui:SymbolIcon Dismiss24}"
+                       Content="Close"
+                       IsCancel="True" />
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding CanAct, Converter={StaticResource DcBoolToVis}}">
+                <ui:Button Style="{StaticResource DcToolbarButtonStyle}"
+                           Icon="{ui:SymbolIcon Dismiss24}"
+                           Content="Exclude (false positive)"
+                           ToolTip="Ignore this folder: excluded from cleanup and skipped in future scans"
+                           Command="{Binding ExcludeCommand}"
+                           IsEnabled="{Binding CanAct}" />
+                <TextBlock Margin="10,0,0,0"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource DcWarningBrush}"
+                           Visibility="{Binding HasActionMessage, Converter={StaticResource DcBoolToVis}}"
+                           Text="{Binding ActionMessage}" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
