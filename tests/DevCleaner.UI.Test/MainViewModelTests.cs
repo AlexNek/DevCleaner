@@ -430,7 +430,7 @@ public sealed class MainViewModelTests
 
         gated.Gate.Set();
         inRecycle.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
-        await WaitUntilAsync(() => main.Progress.StatusText == @"Recycling (1/1): C:\test\root\app\bin — 3/7 items");
+        await WaitUntilAsync(() => main.Progress.StatusText == @"Recycling (1/1): C:\test\root\app\bin — 3/7 work points");
 
         releaseRecycle.Set();
         await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
@@ -674,6 +674,49 @@ public sealed class MainViewModelTests
         main.Findings.GetFindings().Single(f => f.Path == @"C:\test\root\lib\bin").Status.Should().Be(FindingStatus.Recycled);
         main.Findings.ActionableCount.Should().Be(0);
         main.CleanupCommandText.Should().Be("Clean up marked…");
+    }
+
+    [Fact]
+    public async Task Cancel_during_a_recycle_keeps_the_cancellation_message_while_the_item_finishes()
+    {
+        GatedMeasureFileSystem? gate = null;
+        MainViewModel? main = null;
+        string? statusAfterLateProgress = null;
+        using var inRecycle = new ManualResetEventSlim(false);
+        using var releaseRecycle = new ManualResetEventSlim(false);
+        var harness = new MainHarness(
+            wrap: disk => gate = new GatedMeasureFileSystem(disk, @"C:\test\root\app\bin"),
+            configure: h => h.Recycle.OnRecycle = progress =>
+            {
+                inRecycle.Set();
+                releaseRecycle.Wait(TimeSpan.FromSeconds(10));
+                progress?.Report(new RecycleProgress(5, 7));
+                statusAfterLateProgress = main!.Progress.StatusText;
+            });
+        using var gated = gate!;
+        main = harness.Main;
+        await RunHeadlessAsync(() => main.ScanCommand.ExecuteAsync(null));
+        foreach (var row in main.Findings.VisibleFindings.ToList())
+        {
+            row.Decision = CleanupDecision.Recycle;
+        }
+
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        gated.Armed = true;
+        var cleanup = Task.Run(() => main.CleanupCommand.ExecuteAsync(null));
+        gated.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        gated.Gate.Set();
+        inRecycle.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        main.CancelOperationCommand.Execute(null);
+        main.Progress.StatusText.Should().Be("Cancellation requested; finishing the current item…");
+
+        releaseRecycle.Set();
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+
+        statusAfterLateProgress.Should().Be("Cancellation requested; finishing the current item…");
+        main.Progress.StatusText.Should().StartWith(
+            "Cleanup complete: 1 recycled, 0 archived, 0 permanently deleted, 0 skipped, 0 failed, 0 cancelled;");
     }
 
     [Fact]

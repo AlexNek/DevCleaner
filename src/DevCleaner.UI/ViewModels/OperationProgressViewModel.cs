@@ -198,7 +198,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         StatusText = item.Stage switch
         {
             CleanupItemStage.Recycling when item.WorkTotal > 0 =>
-                $"Recycling ({item.Current}/{item.Total}): {item.Path} — {item.WorkDone}/{item.WorkTotal} items",
+                $"Recycling ({item.Current}/{item.Total}): {item.Path} — {item.WorkDone}/{item.WorkTotal} work points",
             CleanupItemStage.Recycling => $"Recycling ({item.Current}/{item.Total}): {item.Path}…",
             _ => $"Verifying ({item.Current}/{item.Total}): {item.Path}…",
         };

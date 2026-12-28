@@ -283,7 +283,7 @@ public sealed class OperationProgressViewModelTests
         vm.StatusText.Should().Be(@"Verifying (1/3): C:\test\root\a\bin…");
 
         vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 2, 10));
-        vm.StatusText.Should().Be(@"Recycling (1/3): C:\test\root\a\bin — 2/10 items");
+        vm.StatusText.Should().Be(@"Recycling (1/3): C:\test\root\a\bin — 2/10 work points");
 
         vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling));
         vm.StatusText.Should().Be(@"Recycling (1/3): C:\test\root\a\bin…");

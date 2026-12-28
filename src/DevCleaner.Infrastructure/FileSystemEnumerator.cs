@@ -215,31 +215,7 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
 
             try
             {
-                List<PendingDirectory>? subdirectories = null;
-                var entries = new FileSystemEnumerable<bool>(
-                    directoryPath,
-                    (ref FileSystemEntry entry) =>
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (entry.IsDirectory)
-                        {
-                            (subdirectories ??= []).Add(new PendingDirectory(
-                                entry.ToFullPath().ToString(),
-                                entry.FileName.ToString(),
-                                (entry.Attributes & FileAttributes.ReparsePoint) != 0));
-                        }
-                        else
-                        {
-                            ProcessVerifyFile(ref entry, check, state);
-                        }
-
-                        return false;
-                    },
-                    ImmediateEntries);
-                foreach (var _ in entries)
-                {
-                }
-
+                var subdirectories = CollectVerifyEntries(directoryPath, check, state, cancellationToken);
                 if (subdirectories is not null)
                 {
                     foreach (var directory in subdirectories)
@@ -257,6 +233,40 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
         }
 
         return state.ToMeasure();
+    }
+
+    private static List<PendingDirectory>? CollectVerifyEntries(
+        string directoryPath,
+        ProtectedContentCheck check,
+        MeasureState state,
+        CancellationToken cancellationToken)
+    {
+        List<PendingDirectory>? subdirectories = null;
+        var entries = new FileSystemEnumerable<bool>(
+            directoryPath,
+            (ref FileSystemEntry entry) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entry.IsDirectory)
+                {
+                    (subdirectories ??= []).Add(new PendingDirectory(
+                        entry.ToFullPath().ToString(),
+                        entry.FileName.ToString(),
+                        (entry.Attributes & FileAttributes.ReparsePoint) != 0));
+                }
+                else
+                {
+                    ProcessVerifyFile(ref entry, check, state);
+                }
+
+                return false;
+            },
+            ImmediateEntries);
+        foreach (var _ in entries)
+        {
+        }
+
+        return subdirectories;
     }
 
     public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)

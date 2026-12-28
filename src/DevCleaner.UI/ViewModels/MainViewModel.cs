@@ -313,7 +313,7 @@ public sealed partial class MainViewModel : ObservableObject
         });
         var activity = ProgressFactory.Create<CleanupActivity>(item =>
         {
-            if (IsCleaning)
+            if (IsCleaning && !token.IsCancellationRequested)
             {
                 Progress.ApplyCleanupActivity(item);
             }
