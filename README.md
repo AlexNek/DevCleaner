@@ -48,7 +48,7 @@ More annotated screenshots — charts, investigation, cleanup confirmation, sett
 
 ## Status
 
-In active development — see [CHANGELOG.md](CHANGELOG.md). Design documents live in [features/](features/).
+In active development — see [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
