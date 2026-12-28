@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Enumeration;
 using System.Security;
 using System.Text;
 using DevCleaner.Domain;
@@ -18,6 +19,9 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
         AttributesToSkip = 0,
         ReturnSpecialDirectories = false,
     };
+
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ProtectedFileExtensions =
+        CreateProtectedFileExtensions();
 
     public bool DirectoryExists(string path)
     {
@@ -209,6 +213,96 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
         return state.ToMeasure();
     }
 
+    public DirectoryMeasure VerifyDirectory(
+        string path,
+        ProtectedContentCheck check,
+        CancellationToken cancellationToken)
+    {
+        var normalized = PathText.Normalize(path);
+        var state = new MeasureState();
+        var stack = new Stack<string>();
+        stack.Push(normalized);
+        var first = true;
+
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var directoryPath = stack.Pop();
+            if (first)
+            {
+                var info = new DirectoryInfo(directoryPath);
+                bool exists;
+                try
+                {
+                    exists = info.Exists;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    RecordAccessFailure(state, ex.Message, isRoot: true);
+                    return state.ToMeasure();
+                }
+
+                if (!exists)
+                {
+                    RecordAccessFailure(state, "Directory not found.", isRoot: true);
+                    return state.ToMeasure();
+                }
+
+                if (TryGetReparse(info))
+                {
+                    // A candidate folder that is itself a reparse point is never followed.
+                    state.ContainsReparsePoint = true;
+                    state.ReparsePointDetail ??= $"reparse point '{directoryPath}'";
+                    return state.ToMeasure();
+                }
+            }
+
+            try
+            {
+                List<PendingDirectory>? subdirectories = null;
+                var entries = new FileSystemEnumerable<bool>(
+                    directoryPath,
+                    (ref FileSystemEntry entry) =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (entry.IsDirectory)
+                        {
+                            (subdirectories ??= []).Add(new PendingDirectory(
+                                entry.ToFullPath().ToString(),
+                                entry.FileName.ToString(),
+                                (entry.Attributes & FileAttributes.ReparsePoint) != 0));
+                        }
+                        else
+                        {
+                            ProcessVerifyFile(ref entry, check, state);
+                        }
+
+                        return false;
+                    },
+                    ImmediateEntries);
+                foreach (var _ in entries)
+                {
+                }
+
+                if (subdirectories is not null)
+                {
+                    foreach (var directory in subdirectories)
+                    {
+                        ProcessVerifySubdirectory(directory, state, stack);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                RecordAccessFailure(state, ex.Message, first);
+            }
+
+            first = false;
+        }
+
+        return state.ToMeasure();
+    }
+
     public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
     {
         if (maxResults <= 0)
@@ -342,6 +436,125 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
 
         stack.Push(child.FullName);
     }
+
+    private static void ProcessVerifyFile(ref FileSystemEntry entry, ProtectedContentCheck check, MeasureState state)
+    {
+        var protectedDescription = DescribeVerifyProtectedFile(entry.FileName, check);
+        if (protectedDescription is not null && !state.ContainsProtectedContent)
+        {
+            state.ContainsProtectedContent = true;
+            state.ProtectedContentDetail = $"{protectedDescription} at '{entry.ToFullPath().ToString()}'";
+        }
+
+        try
+        {
+            var length = entry.Length;
+            state.SizeBytes += length;
+            state.FileCount++;
+            var lastWrite = entry.LastWriteTimeUtc.UtcDateTime;
+            if (state.LastWriteUtc is null || lastWrite > state.LastWriteUtc)
+            {
+                state.LastWriteUtc = lastWrite;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            state.IsIncomplete = true;
+            state.ErrorReason ??= ex.Message;
+        }
+    }
+
+    private static void ProcessVerifySubdirectory(PendingDirectory child, MeasureState state, Stack<string> stack)
+    {
+        if (child.IsReparsePoint)
+        {
+            state.ContainsReparsePoint = true;
+            state.ReparsePointDetail ??= $"reparse point '{child.FullPath}'";
+            return;
+        }
+
+        var protectedDescription = ProtectedContentPolicy.DescribeProtectedDirectory(child.Name);
+        if (protectedDescription is not null)
+        {
+            if (!state.ContainsProtectedContent)
+            {
+                state.ContainsProtectedContent = true;
+                state.ProtectedContentDetail = $"{protectedDescription} at '{child.FullPath}'";
+            }
+
+            return;
+        }
+
+        stack.Push(child.FullPath);
+    }
+
+    private static string? DescribeVerifyProtectedFile(ReadOnlySpan<char> fileName, ProtectedContentCheck check)
+    {
+        var trimmed = fileName.Trim();
+        if (trimmed.IsEmpty
+            || trimmed.Contains('\\')
+            || trimmed.Contains('/')
+            || (trimmed.Length == 1 && trimmed[0] == '.')
+            || (trimmed.Length == 2 && trimmed[0] == '.' && trimmed[1] == '.'))
+        {
+            return ProtectedContentPolicy.DescribeProtectedFile(fileName.ToString(), check);
+        }
+
+        if (IsVersionControlName(trimmed))
+        {
+            return ProtectedContentPolicy.DescribeProtectedFile(fileName.ToString(), check);
+        }
+
+        if (check is ProtectedContentCheck.GeneratedOutput or ProtectedContentCheck.PackageContent)
+        {
+            return null;
+        }
+
+        var extension = GetNameExtension(trimmed);
+        if (extension.IsEmpty || !ProtectedFileExtensions.Contains(extension))
+        {
+            return null;
+        }
+
+        return ProtectedContentPolicy.DescribeProtectedFile(fileName.ToString(), check);
+    }
+
+    private static bool IsVersionControlName(ReadOnlySpan<char> name)
+    {
+        foreach (var versionControlName in ProtectedContentPolicy.VersionControlNames)
+        {
+            if (name.Equals(versionControlName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ReadOnlySpan<char> GetNameExtension(ReadOnlySpan<char> fileName)
+    {
+        var index = fileName.LastIndexOf('.');
+        return index <= 0 || index == fileName.Length - 1 ? ReadOnlySpan<char>.Empty : fileName[index..];
+    }
+
+    private static HashSet<string>.AlternateLookup<ReadOnlySpan<char>> CreateProtectedFileExtensions()
+    {
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var extension in ProtectedContentPolicy.ProjectFileExtensions)
+        {
+            extensions.Add(extension);
+        }
+
+        foreach (var extension in ProtectedContentPolicy.SourceFileExtensions)
+        {
+            extensions.Add(extension);
+        }
+
+        return extensions.GetAlternateLookup<ReadOnlySpan<char>>();
+    }
+
+    private readonly record struct PendingDirectory(string FullPath, string Name, bool IsReparsePoint);
 
     private static HashSet<string>? NormalizeExclusions(IReadOnlySet<string>? excludedDirectories)
     {

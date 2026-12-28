@@ -25,7 +25,7 @@ public sealed class FakeRecycleBin : IRecycleBin
 
     public Action<string>? OnRecycle { get; set; }
 
-    public OperationResult Recycle(string path)
+    public OperationResult Recycle(string path, IProgress<RecycleProgress>? progress = null)
     {
         RecycledPaths.Add(path);
         OnRecycle?.Invoke(path);

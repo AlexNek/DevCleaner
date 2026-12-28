@@ -179,6 +179,24 @@ public sealed partial class OperationProgressViewModel : ObservableObject
                 + (string.IsNullOrWhiteSpace(item.Reason) ? string.Empty : $" — {item.Reason}");
     }
 
+    /// <summary>Updates the status line from a started cleanup item or its running recycle counts.</summary>
+    public void ApplyCleanupActivity(CleanupActivity item)
+    {
+        if (_isCleanupPaused)
+        {
+            return;
+        }
+
+        Maximum = Math.Max(Maximum, item.Total);
+        StatusText = item.Stage switch
+        {
+            CleanupItemStage.Recycling when item.WorkTotal > 0 =>
+                $"Recycling ({item.Current}/{item.Total}): {item.Path} — {item.WorkDone}/{item.WorkTotal} items",
+            CleanupItemStage.Recycling => $"Recycling ({item.Current}/{item.Total}): {item.Path}…",
+            _ => $"Verifying ({item.Current}/{item.Total}): {item.Path}…",
+        };
+    }
+
     private void StartElapsed()
     {
         _pausedAtTimestamp = null;

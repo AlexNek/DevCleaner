@@ -311,11 +311,18 @@ public sealed partial class MainViewModel : ObservableObject
                 Progress.ApplyCleanupProgress(item);
             }
         });
+        var activity = ProgressFactory.Create<CleanupActivity>(item =>
+        {
+            if (IsCleaning)
+            {
+                Progress.ApplyCleanupActivity(item);
+            }
+        });
         var gatePaused = ProgressFactory.Create<bool>(_ => OnCleanupGatePaused());
         pauseGate.Paused += () => gatePaused.Report(true);
         try
         {
-            var result = await Task.Run(() => _cleanupHandler.Execute(request, progress, token, pauseGate), token).ConfigureAwait(true);
+            var result = await Task.Run(() => _cleanupHandler.Execute(request, progress, token, pauseGate, activity), token).ConfigureAwait(true);
             _cleanupPausedForLater = result.WasPausedForLater;
             Findings.SetFindings(result.Findings);
             History.Refresh();

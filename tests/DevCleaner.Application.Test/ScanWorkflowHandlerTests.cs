@@ -1705,6 +1705,14 @@ public sealed class ScanWorkflowHandlerTests
             return _inner.MeasureDirectory(path, check, cancellationToken, excludedDirectories);
         }
 
+        public DirectoryMeasure VerifyDirectory(
+            string path,
+            ProtectedContentCheck check,
+            CancellationToken cancellationToken)
+        {
+            return _inner.VerifyDirectory(path, check, cancellationToken);
+        }
+
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
         {
             return _inner.FindLargestFiles(rootPath, maxResults, cancellationToken);
@@ -1747,6 +1755,14 @@ public sealed class ScanWorkflowHandlerTests
             }
 
             return _inner.MeasureDirectory(path, check, cancellationToken, excludedDirectories);
+        }
+
+        public DirectoryMeasure VerifyDirectory(
+            string path,
+            ProtectedContentCheck check,
+            CancellationToken cancellationToken)
+        {
+            return _inner.VerifyDirectory(path, check, cancellationToken);
         }
 
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)

@@ -273,6 +273,39 @@ public sealed class OperationProgressViewModelTests
         vm.StatusText.Should().Be("Stopping after the current item; remaining items stay marked for a later run…");
     }
 
+    [Fact]
+    public void ApplyCleanupActivity_shows_the_started_item_and_running_recycle_counts()
+    {
+        var vm = new OperationProgressViewModel();
+        vm.BeginCleanup(3);
+
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Started));
+        vm.StatusText.Should().Be(@"Verifying (1/3): C:\test\root\a\bin…");
+
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 2, 10));
+        vm.StatusText.Should().Be(@"Recycling (1/3): C:\test\root\a\bin — 2/10 items");
+
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling));
+        vm.StatusText.Should().Be(@"Recycling (1/3): C:\test\root\a\bin…");
+
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 5, @"C:\test\root\a\bin", CleanupItemStage.Started));
+        vm.Maximum.Should().Be(5);
+    }
+
+    [Fact]
+    public void ApplyCleanupActivity_is_ignored_while_paused()
+    {
+        var vm = new OperationProgressViewModel();
+        vm.BeginCleanup(3);
+        vm.ApplyCleanupProgress(new CleanupProgress(1, 3, @"C:\test\root\a\bin", ActionOutcome.Recycled, null));
+        vm.MarkCleanupPaused();
+
+        vm.ApplyCleanupActivity(new CleanupActivity(2, 3, @"C:\test\root\b\obj", CleanupItemStage.Started));
+
+        vm.StatusText.Should().Be("Paused at 1/3. Resume to continue.");
+        vm.Maximum.Should().Be(3);
+    }
+
     private sealed class FakeTimeProvider : TimeProvider
     {
         private long _timestamp;

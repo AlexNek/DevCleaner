@@ -1,14 +1,15 @@
 using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using DevCleaner.Domain;
 using Microsoft.Extensions.Logging;
-using Microsoft.VisualBasic.FileIO;
 
 namespace DevCleaner.Infrastructure;
 
 /// <summary>
-/// Sends a folder or file to the Windows Recycle Bin through the established
-/// Microsoft.VisualBasic FileSystem API. Failures are reported and never silently fall back
-/// to permanent deletion.
+/// Sends a folder or file to the Windows Recycle Bin through the shell's COM
+/// <c>IFileOperation</c> interface and its progress sink, driven on a dedicated STA thread.
+/// Failures are reported and never silently fall back to permanent deletion.
 /// </summary>
 public sealed class WindowsRecycleBin : IRecycleBin
 {
@@ -19,32 +20,17 @@ public sealed class WindowsRecycleBin : IRecycleBin
         _logger = logger;
     }
 
-    public OperationResult Recycle(string path)
+    public OperationResult Recycle(string path, IProgress<RecycleProgress>? progress = null)
     {
         var normalized = PathText.Normalize(path);
         try
         {
-            if (Directory.Exists(normalized))
+            if (!Directory.Exists(normalized) && !File.Exists(normalized))
             {
-                FileSystem.DeleteDirectory(
-                    normalized,
-                    UIOption.OnlyErrorDialogs,
-                    RecycleOption.SendToRecycleBin,
-                    UICancelOption.DoNothing);
-                return OperationResult.Ok();
+                return OperationResult.Fail("Candidate no longer exists.");
             }
 
-            if (File.Exists(normalized))
-            {
-                FileSystem.DeleteFile(
-                    normalized,
-                    UIOption.OnlyErrorDialogs,
-                    RecycleOption.SendToRecycleBin,
-                    UICancelOption.DoNothing);
-                return OperationResult.Ok();
-            }
-
-            return OperationResult.Fail("Candidate no longer exists.");
+            return RunOnStaThread(normalized, progress);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
         {
@@ -55,6 +41,86 @@ public sealed class WindowsRecycleBin : IRecycleBin
         {
             _logger.LogWarning(ex, "Recycling {Path} failed unexpectedly", normalized);
             return OperationResult.Fail($"Recycle Bin failed: {ex.Message}");
+        }
+    }
+
+    private static OperationResult RunOnStaThread(string path, IProgress<RecycleProgress>? progress)
+    {
+        OperationResult? result = null;
+        ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = RecycleOnStaThread(path, progress);
+            }
+            catch (Exception ex)
+            {
+                failure = ExceptionDispatchInfo.Capture(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "DevCleaner Recycle Bin",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
+        return result ?? OperationResult.Fail("Recycle Bin failed: The operation produced no result.");
+    }
+
+    private static OperationResult RecycleOnStaThread(string path, IProgress<RecycleProgress>? progress)
+    {
+        var operation = ShellRecycleApi.CreateFileOperation();
+        var sink = new RecycleProgressSink(progress);
+        uint cookie = 0;
+        var advised = false;
+        var item = IntPtr.Zero;
+        try
+        {
+            ShellRecycleApi.ThrowIfFailed(operation.SetOperationFlags(ShellRecycleApi.OperationFlags));
+            ShellRecycleApi.ThrowIfFailed(operation.SetProgressMessage($"Recycling '{path}'"));
+
+            ShellRecycleApi.ThrowIfFailed(operation.Advise(sink, out cookie));
+            advised = true;
+
+            item = ShellRecycleApi.CreateItem(path);
+            ShellRecycleApi.ThrowIfFailed(operation.DeleteItem(item, null));
+            ShellRecycleApi.ThrowIfFailed(operation.PerformOperations());
+
+            ShellRecycleApi.ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
+            if (aborted)
+            {
+                return OperationResult.Fail("Recycle Bin failed: The operation was aborted.");
+            }
+
+            if (sink.DeleteResult is { } deleteResult && deleteResult < 0)
+            {
+                return OperationResult.Fail($"Recycle Bin failed: {ShellRecycleApi.DescribeHResult(deleteResult)}");
+            }
+
+            if (Directory.Exists(path) || File.Exists(path))
+            {
+                return OperationResult.Fail("Recycle Bin failed: The item is still on disk after the operation.");
+            }
+
+            return OperationResult.Ok();
+        }
+        finally
+        {
+            if (item != IntPtr.Zero)
+            {
+                Marshal.Release(item);
+            }
+
+            if (advised)
+            {
+                operation.Unadvise(cookie);
+            }
+
+            GC.KeepAlive(sink);
+            Marshal.ReleaseComObject(operation);
         }
     }
 }
