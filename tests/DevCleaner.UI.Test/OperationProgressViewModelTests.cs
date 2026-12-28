@@ -306,6 +306,38 @@ public sealed class OperationProgressViewModelTests
         vm.Maximum.Should().Be(3);
     }
 
+    [Fact]
+    public void ApplyCleanupActivity_is_ignored_after_pause_is_requested_until_the_gate_holds()
+    {
+        var vm = new OperationProgressViewModel();
+        vm.BeginCleanup(3);
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 1, 4));
+
+        vm.MarkCleanupPausing();
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 2, 4));
+        vm.StatusText.Should().Be("Pausing after the current item…");
+
+        vm.MarkCleanupPaused();
+        vm.StatusText.Should().Be("Paused at 0/3. Resume to continue.");
+
+        vm.MarkCleanupResumed();
+        vm.ApplyCleanupActivity(new CleanupActivity(2, 3, @"C:\test\root\b\obj", CleanupItemStage.Started));
+        vm.StatusText.Should().Be(@"Verifying (2/3): C:\test\root\b\obj…");
+    }
+
+    [Fact]
+    public void ApplyCleanupActivity_is_ignored_after_stop_is_requested()
+    {
+        var vm = new OperationProgressViewModel();
+        vm.BeginCleanup(3);
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 1, 4));
+
+        vm.MarkCleanupStopping();
+        vm.ApplyCleanupActivity(new CleanupActivity(1, 3, @"C:\test\root\a\bin", CleanupItemStage.Recycling, 2, 4));
+
+        vm.StatusText.Should().Be("Stopping after the current item; remaining items stay marked for a later run…");
+    }
+
     private sealed class FakeTimeProvider : TimeProvider
     {
         private long _timestamp;

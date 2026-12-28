@@ -364,6 +364,25 @@ public sealed class FileSystemEnumeratorTests
         act.Should().Throw<OperationCanceledException>();
     }
 
+    [Fact]
+    public void CheckDirectory_reports_a_missing_subdirectory_as_not_found_and_an_existing_one_as_ready()
+    {
+        using var temp = new TempDirectory();
+        var existing = temp.Combine("sub");
+        Directory.CreateDirectory(existing);
+
+        var ready = FileSystemEnumerator.CheckDirectory(existing);
+        ready.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Ready);
+        ready.Info.Should().NotBeNull();
+        ready.Reason.Should().BeNull();
+
+        var missing = temp.Combine("sub", "gone");
+        var result = FileSystemEnumerator.CheckDirectory(missing);
+        result.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Missing);
+        result.Reason.Should().Be("Directory not found.");
+        result.Info.Should().BeNull();
+    }
+
     private static void AssertVerifyMatchesMeasure(
         FileSystemEnumerator enumerator,
         string path,

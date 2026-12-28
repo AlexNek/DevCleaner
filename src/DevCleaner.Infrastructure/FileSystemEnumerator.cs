@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Enumeration;
 using System.Security;
@@ -150,31 +151,9 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directoryPath = stack.Pop();
-            var info = new DirectoryInfo(directoryPath);
-            bool exists;
-            try
+            if (!TryPrepareDirectory(directoryPath, first, state, out var info))
             {
-                exists = info.Exists;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                RecordAccessFailure(state, ex.Message, first);
                 first = false;
-                continue;
-            }
-
-            if (!exists)
-            {
-                RecordAccessFailure(state, "Directory not found.", first);
-                first = false;
-                continue;
-            }
-
-            if (TryGetReparse(info))
-            {
-                // A candidate folder that is itself a reparse point is never followed.
-                state.ContainsReparsePoint = true;
-                state.ReparsePointDetail ??= $"reparse point '{directoryPath}'";
                 continue;
             }
 
@@ -228,33 +207,10 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directoryPath = stack.Pop();
-            if (first)
+            if (!TryPrepareDirectory(directoryPath, first, state, out _))
             {
-                var info = new DirectoryInfo(directoryPath);
-                bool exists;
-                try
-                {
-                    exists = info.Exists;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-                {
-                    RecordAccessFailure(state, ex.Message, isRoot: true);
-                    return state.ToMeasure();
-                }
-
-                if (!exists)
-                {
-                    RecordAccessFailure(state, "Directory not found.", isRoot: true);
-                    return state.ToMeasure();
-                }
-
-                if (TryGetReparse(info))
-                {
-                    // A candidate folder that is itself a reparse point is never followed.
-                    state.ContainsReparsePoint = true;
-                    state.ReparsePointDetail ??= $"reparse point '{directoryPath}'";
-                    return state.ToMeasure();
-                }
+                first = false;
+                continue;
             }
 
             try
@@ -362,6 +318,75 @@ public sealed class FileSystemEnumerator : IFileSystemEnumerator
             .ThenBy(file => file.Path, StringComparer.OrdinalIgnoreCase)
             .Take(maxResults)
             .ToList();
+    }
+
+    internal enum DirectoryCheckOutcome
+    {
+        Ready,
+        AccessError,
+        Missing,
+        ReparsePoint,
+    }
+
+    internal readonly record struct DirectoryCheckResult(
+        DirectoryCheckOutcome Outcome,
+        DirectoryInfo? Info,
+        string? Reason);
+
+    internal static DirectoryCheckResult CheckDirectory(string directoryPath)
+    {
+        var info = new DirectoryInfo(directoryPath);
+        bool exists;
+        try
+        {
+            exists = info.Exists;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return new DirectoryCheckResult(DirectoryCheckOutcome.AccessError, null, ex.Message);
+        }
+
+        if (!exists)
+        {
+            return new DirectoryCheckResult(DirectoryCheckOutcome.Missing, null, "Directory not found.");
+        }
+
+        if (TryGetReparse(info))
+        {
+            return new DirectoryCheckResult(
+                DirectoryCheckOutcome.ReparsePoint,
+                info,
+                $"reparse point '{directoryPath}'");
+        }
+
+        return new DirectoryCheckResult(DirectoryCheckOutcome.Ready, info, null);
+    }
+
+    private static bool TryPrepareDirectory(
+        string directoryPath,
+        bool isRoot,
+        MeasureState state,
+        [NotNullWhen(true)] out DirectoryInfo? info)
+    {
+        var result = CheckDirectory(directoryPath);
+        if (result.Outcome == DirectoryCheckOutcome.ReparsePoint)
+        {
+            // A candidate folder that is itself a reparse point is never followed.
+            state.ContainsReparsePoint = true;
+            state.ReparsePointDetail ??= result.Reason;
+            info = result.Info;
+            return false;
+        }
+
+        if (result.Outcome != DirectoryCheckOutcome.Ready)
+        {
+            RecordAccessFailure(state, result.Reason ?? "Directory not found.", isRoot);
+            info = null;
+            return false;
+        }
+
+        info = result.Info!;
+        return true;
     }
 
     private static void ProcessFile(FileInfo file, ProtectedContentCheck check, MeasureState state)

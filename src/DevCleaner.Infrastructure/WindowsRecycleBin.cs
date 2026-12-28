@@ -80,7 +80,9 @@ public sealed class WindowsRecycleBin : IRecycleBin
         try
         {
             ShellRecycleApi.ThrowIfFailed(operation.SetOperationFlags(ShellRecycleApi.OperationFlags));
-            ShellRecycleApi.ThrowIfFailed(operation.SetProgressMessage($"Recycling '{path}'"));
+            // SetProgressMessage is documented as not implemented and returns E_NOTIMPL
+            // on Windows; request the label but never fail the recycle on its result.
+            _ = operation.SetProgressMessage($"Recycling '{path}'");
 
             ShellRecycleApi.ThrowIfFailed(operation.Advise(sink, out cookie));
             advised = true;
