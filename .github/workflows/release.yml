@@ -117,13 +117,19 @@ jobs:
         run: |
           $content = Get-Content "CHANGELOG.md" -Raw
           $version = "${{ steps.installer-version.outputs.version }}"
+          # Normalize a two-part tag version (v1.0 -> 1.0.0) to the changelog heading
+          $parsed = $null
+          if ([version]::TryParse($version, [ref]$parsed)) {
+            $version = "$($parsed.Major).$($parsed.Minor).$([Math]::Max(0, $parsed.Build))"
+          }
           # Try to extract the section for this version
           $pattern = "(?ms)^## \[$([regex]::Escape($version))\].*?(?=^## \[|\z)"
           $match = [regex]::Match($content, $pattern)
           if ($match.Success) {
             $body = $match.Value.Trim()
-          } else {
-            # Fall back to [Unreleased] section
+          } elseif ("${{ github.ref_type }}" -ne "tag") {
+            # Fall back to [Unreleased] only for non-tag runs; a tagged release
+            # must never publish unrelated unreleased notes.
             $pattern = "(?ms)^## \[Unreleased\].*?(?=^## \[|\z)"
             $match = [regex]::Match($content, $pattern)
             if ($match.Success) {
@@ -131,6 +137,8 @@ jobs:
             } else {
               $body = "See [CHANGELOG.md](https://github.com/AlexNek/DevCleaner/blob/main/CHANGELOG.md) for details."
             }
+          } else {
+            $body = "See [CHANGELOG.md](https://github.com/AlexNek/DevCleaner/blob/main/CHANGELOG.md) for details."
           }
           # Write to file to avoid escaping issues
           $body | Out-File -FilePath "release-notes.md" -Encoding utf8
