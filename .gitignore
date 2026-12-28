@@ -37,3 +37,4 @@ site/
 
 # Local temp folders
 scratch/
+*.log

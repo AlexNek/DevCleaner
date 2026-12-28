@@ -11,17 +11,16 @@ Its guiding principle is simple: **discover broadly; investigate what matters; d
 ![DevCleaner main window with numbered callouts](docs/images/main-window.png)
 
 1. **Toolbar** — Scan, Pause / Cancel, **Clean up marked (9)…**, Settings…, Documentation and About.
-2. **Safety reminder** — *Nothing changes until you confirm cleanup*.
-3. **Profile sidebar** — active profile picker, New / Delete / Edit profile…, scan roots with **Add root…**, and the root / custom-rule / exclusion summary.
-4. **Findings and History tabs** — the review workspace and the local cleanup history.
-5. **KPI tiles** — findings (count and size), eligible, marked for action, and stale (not modified in 3+ years).
-6. **Filters** — root, template, decision, status, age, minimum size, text search and **Reset filters**.
-7. **Bulk actions and view switch** — Select all listed rows, Mark all eligible, Reset listed rows to Keep, **Set selected:** Move to Archive / Recycle Bin / Delete permanently / Exclude / Keep, and the **Charts / Table** switch.
-8. **Overview by folder** — folder tree with rolled-up counts and sizes per project; selecting a node filters the findings on the right.
-9. **Warnings banner** — a summary of findings with warnings plus clickable warning-category chips (here: `Blocked: protected content — 1`).
-10. **Findings table** — one row per finding: Path, Template, Size, Files, Age, Decision, Status, Warnings, Notes, and per-row **Investigate** / **Open containing folder** actions.
-11. **Summary strip** — findings listed vs. total, rows selected, marked-for-action total, and the note that nested findings are never counted twice.
-12. **Status line** — result of the last action or scan, with guidance on what to review next.
+2. **Profile sidebar** — active profile picker, New / Delete / Edit profile…, scan roots with **Add root…**, and the root / custom-rule / exclusion summary.
+3. **Findings and History tabs** — the review workspace and the local cleanup history.
+4. **KPI tiles** — findings (count and size), eligible, marked for action, and stale (not modified in 3+ years).
+5. **Filters** — root, template, decision, status, age, minimum size, text search and **Reset filters**.
+6. **Bulk actions and view switch** — Select all listed rows, Mark all eligible, Reset listed rows to Keep, **Set selected:** Move to Archive / Recycle Bin / Delete permanently / Exclude / Keep, and the **Charts / Table** switch.
+7. **Overview by folder** — folder tree with rolled-up counts and sizes per project; selecting a node filters the findings on the right.
+8. **Warnings banner** — a summary of findings with warnings plus clickable warning-category chips (here: `Blocked: protected content — 1`).
+9. **Findings table** — one row per finding: Path, Template, Size, Files, Age, Decision, Status, Warnings, Notes, and per-row **Investigate** / **Open containing folder** actions.
+10. **Summary strip** — findings listed vs. total, rows selected, marked-for-action total, and the note that nested findings are never counted twice.
+11. **Status line** — result of the last action or scan, with guidance on what to review next.
 
 More annotated screenshots — charts, investigation, cleanup confirmation, settings, templates, custom rules, profile editor, history and About — are in the [user manual](https://alexnek.github.io/DevCleaner/).
 
