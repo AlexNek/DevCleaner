@@ -70,6 +70,10 @@ Most settings affect scanning. After editing roots, templates, rules, exclusions
 
 A very broad root — a drive root, your user profile or a folder containing it, or a mixed personal archive — produces a broad-root warning and a slow scan. Choose narrower roots: the parent folder of your code repositories is usually the right size. See [Profiles & Roots](profiles-and-roots.md#roots).
 
+## Installation: "Windows protected your PC" / Unknown publisher
+
+Microsoft Defender SmartScreen shows this dialog on first run of the setup wizard or the standalone MSI because the installers are not code-signed — the publisher is listed as **Unknown publisher**. It is not a sign of unsafe software. Click **Run anyway** (on some Windows versions, expand **More info** first). See [Installation](getting-started/installation.md#install).
+
 ## Updates
 
 - **"No update feed URL is configured."** — the build has no update feed yet; this is expected. See [Auto-Update](auto-update.md#update-feed-configuration)

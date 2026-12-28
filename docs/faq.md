@@ -14,6 +14,10 @@ Yes. DevCleaner is a WPF desktop application for Windows 10 and Windows 11.
 
 No. The installer includes everything DevCleaner needs.
 
+### Why does Windows warn that the publisher is unknown?
+
+The installers are not code-signed with a purchased certificate, so Microsoft Defender SmartScreen may show **"Windows protected your PC"** with **Publisher: Unknown publisher** on first run of the setup wizard or the MSI. Click **Run anyway** to continue — this does not mean the software is unsafe. See [Installation](getting-started/installation.md#install) for the dialog and the SHA-256 checksum.
+
 ### Does DevCleaner send any data anywhere?
 
 No account, no cloud, no telemetry, no database. Everything is stored locally under `%LOCALAPPDATA%\DevCleaner\` (or the `--data-dir` you pass). The only network activity is the optional [update check](auto-update.md).

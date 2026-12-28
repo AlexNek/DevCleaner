@@ -13,12 +13,16 @@ Download the latest release from [GitHub Releases](https://github.com/AlexNek/De
 Run the setup wizard and follow the prompts. The wizard shows the license agreement before installing. Admin rights are required — DevCleaner installs for all users to `C:\Program Files\DevCleaner` and appears in **Settings → Apps** with its own icon.
 
 !!! warning "Windows SmartScreen Warning"
-    On first run you may see a **"Windows protected your PC"** dialog from Microsoft Defender SmartScreen. This happens because the installer is not code-signed with a purchased certificate — it does **not** mean the software is unsafe.
+    On first run of either installer — the setup wizard or the standalone MSI — you may see a **"Windows protected your PC"** dialog from Microsoft Defender SmartScreen.
+
+    ![Windows protected your PC SmartScreen dialog for DevCleaner](../images/smartscreen-warning.png)
+
+    The dialog says *Microsoft Defender SmartScreen prevented an unrecognised app from starting*, lists the application file (for example `DevCleaner-1.0.msi`) and shows **Publisher: Unknown publisher**. This happens because the installers are not code-signed with a purchased certificate — it does **not** mean the software is unsafe.
 
     To proceed:
 
-    1. Click **"More info"**
-    2. Click **"Run anyway"**
+    1. Click **"Run anyway"** — on current Windows 11 this button is shown directly in the dialog
+    2. If your Windows version only shows **"Don't run"**, click the **"More info"** link first, then **"Run anyway"**
 
     This is standard behavior for open-source applications distributed outside the Microsoft Store. You can verify the file integrity using the published SHA-256 checksum.
 
