@@ -85,9 +85,9 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
-    /// Loads application settings shipped beside the executable. The update feed URL is
-    /// published later; until then <c>Update:Url</c> stays empty in <c>appsettings.json</c>
-    /// and can be supplied per machine with the <c>Update__Url</c> environment variable.
+    /// Loads application settings shipped beside the executable. <c>Update:Url</c> in
+    /// <c>appsettings.json</c> points at the GitHub Releases feed and can be overridden per
+    /// machine with the <c>Update__Url</c> environment variable; an empty value disables checks.
     /// </summary>
     private static IConfiguration BuildConfiguration()
     {

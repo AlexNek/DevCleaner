@@ -76,7 +76,7 @@ Microsoft Defender SmartScreen shows this dialog on first run of the setup wizar
 
 ## Updates
 
-- **"No update feed URL is configured."** — the build has no update feed yet; this is expected. See [Auto-Update](auto-update.md#update-feed-configuration)
+- **"No update feed URL is configured."** — the `Update:Url` entry in `appsettings.json` beside the executable is blank (or `Update__Url` was set empty), so this build does not check for updates; restore the feed URL or reinstall. See [Auto-Update](auto-update.md#update-feed-configuration)
 - **Update fails** — disk space, permissions, antivirus and network failures are described in the banner with a **Retry** button
 
 ## Logs and data folder

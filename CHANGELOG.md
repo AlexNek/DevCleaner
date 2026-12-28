@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Update checks now work out of the box** — the shipped app points at the GitHub Releases feed, so the startup check and the About dialog no longer report that no update feed URL is configured; the feed address can still be overridden with the `Update__Url` environment variable.
 - **Faster, more responsive cleanup of large folders** — each item's pre-cleanup safety check no longer classifies folder contents it does not use, and recycling now goes through the modern Windows shell file operation instead of the legacy delete path, reducing cleanup time and CPU use. While an item is being processed the status line shows its path and, during recycling, the running item counts.
 
 ## [1.0.0] - 2026-12-28
