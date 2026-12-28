@@ -145,6 +145,24 @@ public sealed class FakeFileSystem : IFileSystemEnumerator
         CancellationToken cancellationToken,
         IReadOnlySet<string>? excludedDirectories = null)
     {
+        return Walk(path, check, cancellationToken, excludedDirectories, collectEvidence: true);
+    }
+
+    public DirectoryMeasure VerifyDirectory(
+        string path,
+        ProtectedContentCheck check,
+        CancellationToken cancellationToken)
+    {
+        return Walk(path, check, cancellationToken, excludedDirectories: null, collectEvidence: false);
+    }
+
+    private DirectoryMeasure Walk(
+        string path,
+        ProtectedContentCheck check,
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? excludedDirectories,
+        bool collectEvidence)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var normalized = PathText.Normalize(path);
         var exclusions = excludedDirectories is null
@@ -176,7 +194,11 @@ public sealed class FakeFileSystem : IFileSystemEnumerator
             var current = stack.Pop();
             foreach (var file in _files.Values.Where(item => PathText.EqualsPath(PathText.GetParent(item.Path), current)))
             {
-                state.AddEvidence(file.Name);
+                if (collectEvidence)
+                {
+                    state.AddEvidence(file.Name);
+                }
+
                 var protectedDescription = ProtectedContentPolicy.DescribeProtectedFile(file.Name, check);
                 if (protectedDescription is not null && !state.ContainsProtectedContent)
                 {

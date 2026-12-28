@@ -34,6 +34,16 @@ public interface IFileSystemEnumerator
         CancellationToken cancellationToken,
         IReadOnlySet<string>? excludedDirectories = null);
 
+    /// <summary>
+    /// Revalidates a candidate folder immediately before cleanup with the same protection rules,
+    /// visit order and detail strings as <see cref="MeasureDirectory"/>, without classifying
+    /// output evidence and without exclusions; <see cref="DirectoryMeasure.Evidence"/> is not populated.
+    /// </summary>
+    DirectoryMeasure VerifyDirectory(
+        string path,
+        ProtectedContentCheck check,
+        CancellationToken cancellationToken);
+
     /// <summary>Returns the largest files beneath a folder, largest first, without following reparse points.</summary>
     IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken);
 }

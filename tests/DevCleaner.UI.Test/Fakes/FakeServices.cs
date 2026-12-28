@@ -22,9 +22,12 @@ public sealed class FakeRecycleBin : IRecycleBin
 
     public OperationResult Result { get; set; } = OperationResult.Ok();
 
-    public OperationResult Recycle(string path)
+    public Action<IProgress<RecycleProgress>?>? OnRecycle { get; set; }
+
+    public OperationResult Recycle(string path, IProgress<RecycleProgress>? progress = null)
     {
         RecycledPaths.Add(path);
+        OnRecycle?.Invoke(progress);
         return Result;
     }
 }
@@ -113,6 +116,14 @@ public sealed class ThrowingFileSystem : IFileSystemEnumerator
         IReadOnlySet<string>? excludedDirectories = null)
     {
         return _inner.MeasureDirectory(path, check, cancellationToken, excludedDirectories);
+    }
+
+    public DirectoryMeasure VerifyDirectory(
+        string path,
+        ProtectedContentCheck check,
+        CancellationToken cancellationToken)
+    {
+        return _inner.VerifyDirectory(path, check, cancellationToken);
     }
 
     public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)

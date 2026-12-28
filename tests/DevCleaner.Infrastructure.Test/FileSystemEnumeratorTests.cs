@@ -299,4 +299,107 @@ public sealed class FileSystemEnumeratorTests
 
         act.Should().Throw<OperationCanceledException>();
     }
+
+    [Fact]
+    public void VerifyDirectory_matches_MeasureDirectory_on_every_revalidation_field()
+    {
+        using var temp = new TempDirectory();
+        var enumerator = new FileSystemEnumerator();
+
+        var nested = temp.Combine("nested");
+        Directory.CreateDirectory(Path.Combine(nested, "sub", "deep"));
+        var a = Path.Combine(nested, "a.txt");
+        var b = Path.Combine(nested, "sub", "b.txt");
+        var c = Path.Combine(nested, "sub", "deep", "c.txt");
+        File.WriteAllBytes(a, new byte[10]);
+        File.WriteAllBytes(b, new byte[20]);
+        File.WriteAllBytes(c, new byte[30]);
+        File.SetLastWriteTimeUtc(a, Early);
+        File.SetLastWriteTimeUtc(b, Late);
+        File.SetLastWriteTimeUtc(c, Middle);
+        AssertVerifyMatchesMeasure(enumerator, nested, ProtectedContentCheck.Full);
+
+        var empty = temp.Combine("empty");
+        Directory.CreateDirectory(empty);
+        AssertVerifyMatchesMeasure(enumerator, empty, ProtectedContentCheck.Full);
+
+        var withProject = temp.Combine("with-project");
+        Directory.CreateDirectory(withProject);
+        File.WriteAllText(Path.Combine(withProject, "App.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(withProject, "App.csproj.nuget.g.props"), "<Project />");
+        File.WriteAllText(Path.Combine(withProject, "App.GlobalUsings.g.cs"), "// generated");
+        AssertVerifyMatchesMeasure(enumerator, withProject, ProtectedContentCheck.Full);
+
+        var withGit = temp.Combine("with-git");
+        Directory.CreateDirectory(Path.Combine(withGit, ".git"));
+        File.WriteAllText(Path.Combine(withGit, ".git", "HEAD"), "ref: refs/heads/main");
+        File.WriteAllText(Path.Combine(withGit, "packed.bin"), "x");
+        foreach (var check in Enum.GetValues<ProtectedContentCheck>())
+        {
+            AssertVerifyMatchesMeasure(enumerator, withGit, check);
+        }
+
+        var sourceAndProject = temp.Combine("source-and-project");
+        Directory.CreateDirectory(sourceAndProject);
+        File.WriteAllText(Path.Combine(sourceAndProject, "Program.cs"), "class Program {}");
+        File.WriteAllText(Path.Combine(sourceAndProject, "Directory.Build.props"), "<Project />");
+        foreach (var check in Enum.GetValues<ProtectedContentCheck>())
+        {
+            AssertVerifyMatchesMeasure(enumerator, sourceAndProject, check);
+        }
+
+        AssertVerifyMatchesMeasure(enumerator, Path.Combine(temp.Path, "missing"), ProtectedContentCheck.Full);
+    }
+
+    [Fact]
+    public void VerifyDirectory_honors_cancellation()
+    {
+        using var temp = new TempDirectory();
+        File.WriteAllText(Path.Combine(temp.Path, "a.txt"), "a");
+        var enumerator = new FileSystemEnumerator();
+
+        Action act = () => enumerator.VerifyDirectory(
+            temp.Path, ProtectedContentCheck.Full, new CancellationToken(canceled: true));
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
+    public void CheckDirectory_reports_a_missing_subdirectory_as_not_found_and_an_existing_one_as_ready()
+    {
+        using var temp = new TempDirectory();
+        var existing = temp.Combine("sub");
+        Directory.CreateDirectory(existing);
+
+        var ready = FileSystemEnumerator.CheckDirectory(existing);
+        ready.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Ready);
+        ready.Info.Should().NotBeNull();
+        ready.Reason.Should().BeNull();
+
+        var missing = temp.Combine("sub", "gone");
+        var result = FileSystemEnumerator.CheckDirectory(missing);
+        result.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Missing);
+        result.Reason.Should().Be("Directory not found.");
+        result.Info.Should().BeNull();
+    }
+
+    private static void AssertVerifyMatchesMeasure(
+        FileSystemEnumerator enumerator,
+        string path,
+        ProtectedContentCheck check)
+    {
+        var expected = enumerator.MeasureDirectory(path, check, CancellationToken.None);
+        var actual = enumerator.VerifyDirectory(path, check, CancellationToken.None);
+
+        actual.SizeBytes.Should().Be(expected.SizeBytes, $"{path} ({check}) SizeBytes");
+        actual.FileCount.Should().Be(expected.FileCount, $"{path} ({check}) FileCount");
+        actual.LastWriteUtc.Should().Be(expected.LastWriteUtc, $"{path} ({check}) LastWriteUtc");
+        actual.IsAccessible.Should().Be(expected.IsAccessible, $"{path} ({check}) IsAccessible");
+        actual.IsIncomplete.Should().Be(expected.IsIncomplete, $"{path} ({check}) IsIncomplete");
+        actual.ErrorReason.Should().Be(expected.ErrorReason, $"{path} ({check}) ErrorReason");
+        actual.ContainsProtectedContent.Should().Be(expected.ContainsProtectedContent, $"{path} ({check}) ContainsProtectedContent");
+        actual.ProtectedContentDetail.Should().Be(expected.ProtectedContentDetail, $"{path} ({check}) ProtectedContentDetail");
+        actual.ContainsReparsePoint.Should().Be(expected.ContainsReparsePoint, $"{path} ({check}) ContainsReparsePoint");
+        actual.ReparsePointDetail.Should().Be(expected.ReparsePointDetail, $"{path} ({check}) ReparsePointDetail");
+    }
 }

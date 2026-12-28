@@ -110,13 +110,15 @@ public sealed class CleanupHandler
     /// finishes the current item and waits at the gate between items until resumed or cancelled;
     /// a gate stopped for later ends the run after the current item and leaves the remaining items
     /// untouched. Findings cancelled before processing keep their pre-run state so the remaining
-    /// marked items stay actionable for a later run without rescanning.
+    /// marked items stay actionable for a later run without rescanning. An optional activity
+    /// callback reports each item before it is processed and its running counts while it is recycled.
     /// </summary>
     public CleanupResult Execute(
         CleanupRequest request,
         IProgress<CleanupProgress>? progress,
         CancellationToken cancellationToken,
-        PauseGate? pauseGate = null)
+        PauseGate? pauseGate = null,
+        IProgress<CleanupActivity>? activity = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var plan = CleanupPlanner.Plan(request.Findings);
@@ -149,7 +151,17 @@ public sealed class CleanupHandler
                 }
             }
 
-            var record = ExecuteItem(action, request, archiveDirectory, wasCancelled, cancellationToken);
+            var current = processed + 1;
+            IProgress<RecycleProgress>? recycleProgress = null;
+            if (activity is not null && !wasCancelled && !cancellationToken.IsCancellationRequested)
+            {
+                var path = action.Finding.Path;
+                recycleProgress = new DelegateProgress<RecycleProgress>(value => activity.Report(
+                    new CleanupActivity(current, plan.Count, path, CleanupItemStage.Recycling, value.WorkDone, value.WorkTotal)));
+                activity.Report(new CleanupActivity(current, plan.Count, path, CleanupItemStage.Started));
+            }
+
+            var record = ExecuteItem(action, request, archiveDirectory, wasCancelled, cancellationToken, recycleProgress);
             if (record.Entry.Outcome == ActionOutcome.Cancelled)
             {
                 wasCancelled = true;
@@ -220,7 +232,8 @@ public sealed class CleanupHandler
         CleanupRequest request,
         string? archiveDirectory,
         bool alreadyCancelled,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<RecycleProgress>? recycleProgress)
     {
         if (alreadyCancelled || cancellationToken.IsCancellationRequested)
         {
@@ -229,7 +242,7 @@ public sealed class CleanupHandler
 
         try
         {
-            return ProcessOne(action, request, archiveDirectory, cancellationToken);
+            return ProcessOne(action, request, archiveDirectory, cancellationToken, recycleProgress);
         }
         catch (OperationCanceledException)
         {
@@ -246,7 +259,8 @@ public sealed class CleanupHandler
         PlannedAction action,
         CleanupRequest request,
         string? archiveDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<RecycleProgress>? recycleProgress)
     {
         var finding = action.Finding;
         if (action.CoveredByOuterPath is not null)
@@ -268,7 +282,7 @@ public sealed class CleanupHandler
         return finding.Decision switch
         {
             CleanupDecision.Archive => ExecuteArchive(finding, request.Profile, archiveDirectory, size, fileCount),
-            CleanupDecision.Recycle => ExecuteRecycle(finding, size, fileCount),
+            CleanupDecision.Recycle => ExecuteRecycle(finding, size, fileCount, recycleProgress),
             CleanupDecision.DeletePermanently => ExecutePermanent(finding, request, size, fileCount),
             _ => Skipped(finding, "Decision does not allow an action.", measure),
         };
@@ -298,7 +312,7 @@ public sealed class CleanupHandler
             return "Candidate no longer exists; skipped.";
         }
 
-        var current = _fileSystem.MeasureDirectory(
+        var current = _fileSystem.VerifyDirectory(
             finding.Path,
             ProtectedContentPolicy.CheckFor(finding, profile.ProtectionLevel),
             cancellationToken);
@@ -370,9 +384,13 @@ public sealed class CleanupHandler
         return Failed(finding, move.Error ?? "Archive move failed.", size, fileCount);
     }
 
-    private ActionRecord ExecuteRecycle(Finding finding, long size, int fileCount)
+    private ActionRecord ExecuteRecycle(
+        Finding finding,
+        long size,
+        int fileCount,
+        IProgress<RecycleProgress>? progress)
     {
-        var result = _recycleBin.Recycle(finding.Path);
+        var result = _recycleBin.Recycle(finding.Path, progress);
         return result.Success
             ? new ActionRecord(
                 finding with { Status = FindingStatus.Recycled, FailureReason = null },

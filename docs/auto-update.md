@@ -32,7 +32,7 @@ Clicking **Check for updates** reports errors, unlike the silent startup check.
 1. **Name and version** — the product name and the version this build reports.
 2. **What DevCleaner does** — the one-line safety promise.
 3. **Documentation and repository links** — open the user manual or the GitHub repository.
-4. **Update check status** — the result of the last check, or why it could not run (here: no update feed URL is configured yet, because the first release is not published).
+4. **Update check status** — the result of the last check, or why it could not run.
 5. **Check for updates** — runs the update check again and reports errors.
 6. **Close** — dismisses the dialog.
 
@@ -58,4 +58,4 @@ Stale download folders from earlier attempts are cleaned up automatically.
 
 ## Update feed configuration
 
-The feed URL lives in `appsettings.json` beside the executable as `Update:Url`. It can be overridden per machine with the `Update__Url` environment variable. When the URL is empty, the check is skipped and the About dialog reports **No update feed URL is configured.** — this is expected before a release feed is published.
+The feed URL lives in `appsettings.json` beside the executable as `Update:Url` and points to the GitHub Releases feed (`https://api.github.com/repos/AlexNek/DevCleaner/releases/latest`). It can be overridden per machine with the `Update__Url` environment variable. When the URL is empty, the check is skipped and the About dialog reports **No update feed URL is configured.**

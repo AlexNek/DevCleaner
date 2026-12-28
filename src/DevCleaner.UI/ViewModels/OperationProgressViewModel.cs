@@ -17,6 +17,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
     private long? _pausedAtTimestamp;
     private TimeSpan _pausedDuration;
     private bool _isCleanupPaused;
+    private bool _isCleanupPauseOrStopRequested;
 
     public OperationProgressViewModel(TimeProvider? timeProvider = null)
     {
@@ -72,6 +73,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
     {
         StopElapsed();
         _isCleanupPaused = false;
+        _isCleanupPauseOrStopRequested = false;
         IsIndeterminate = false;
         IsDeterminate = false;
     }
@@ -102,18 +104,21 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         Maximum = Math.Max(1, totalItems);
         StatusText = "Cleanup in progress…";
         _isCleanupPaused = false;
+        _isCleanupPauseOrStopRequested = false;
         StartElapsed();
     }
 
     /// <summary>Shows that a pause was requested and will take effect after the current item finishes.</summary>
     public void MarkCleanupPausing()
     {
+        _isCleanupPauseOrStopRequested = true;
         StatusText = "Pausing after the current item…";
     }
 
     /// <summary>Shows that the cleanup will stop after the current item and leave the remaining items for a later run.</summary>
     public void MarkCleanupStopping()
     {
+        _isCleanupPauseOrStopRequested = true;
         StatusText = "Stopping after the current item; remaining items stay marked for a later run…";
     }
 
@@ -121,6 +126,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
     public void MarkCleanupPaused()
     {
         _isCleanupPaused = true;
+        _isCleanupPauseOrStopRequested = false;
         _pausedAtTimestamp ??= _timeProvider.GetTimestamp();
         StatusText = PausedStatusText();
     }
@@ -135,6 +141,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         }
 
         _isCleanupPaused = false;
+        _isCleanupPauseOrStopRequested = false;
         StatusText = "Cleanup resumed.";
     }
 
@@ -177,6 +184,24 @@ public sealed partial class OperationProgressViewModel : ObservableObject
             ? PausedStatusText()
             : $"{DisplayFormat.OutcomeLabel(item.Outcome)} ({item.Processed}/{item.Total}): {item.Path}"
                 + (string.IsNullOrWhiteSpace(item.Reason) ? string.Empty : $" — {item.Reason}");
+    }
+
+    /// <summary>Updates the status line from a started cleanup item or its running recycle counts.</summary>
+    public void ApplyCleanupActivity(CleanupActivity item)
+    {
+        if (_isCleanupPaused || _isCleanupPauseOrStopRequested)
+        {
+            return;
+        }
+
+        Maximum = Math.Max(Maximum, item.Total);
+        StatusText = item.Stage switch
+        {
+            CleanupItemStage.Recycling when item.WorkTotal > 0 =>
+                $"Recycling ({item.Current}/{item.Total}): {item.Path} — {item.WorkDone}/{item.WorkTotal} work points",
+            CleanupItemStage.Recycling => $"Recycling ({item.Current}/{item.Total}): {item.Path}…",
+            _ => $"Verifying ({item.Current}/{item.Total}): {item.Path}…",
+        };
     }
 
     private void StartElapsed()

@@ -400,6 +400,46 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Cleanup_shows_the_started_item_and_the_running_recycle_counts()
+    {
+        GatedMeasureFileSystem? gate = null;
+        using var inRecycle = new ManualResetEventSlim(false);
+        using var releaseRecycle = new ManualResetEventSlim(false);
+        var harness = new MainHarness(
+            wrap: disk => gate = new GatedMeasureFileSystem(disk, @"C:\test\root\app\bin"),
+            configure: h => h.Recycle.OnRecycle = progress =>
+            {
+                progress?.Report(new RecycleProgress(3, 7));
+                inRecycle.Set();
+                releaseRecycle.Wait(TimeSpan.FromSeconds(10));
+            });
+        using var gated = gate!;
+        var main = harness.Main;
+        await RunHeadlessAsync(() => main.ScanCommand.ExecuteAsync(null));
+        foreach (var row in main.Findings.VisibleFindings.ToList())
+        {
+            row.Decision = CleanupDecision.Recycle;
+        }
+
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        gated.Armed = true;
+        var cleanup = Task.Run(() => main.CleanupCommand.ExecuteAsync(null));
+        gated.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        await WaitUntilAsync(() => main.Progress.StatusText == @"Verifying (1/1): C:\test\root\app\bin…");
+
+        gated.Gate.Set();
+        inRecycle.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        await WaitUntilAsync(() => main.Progress.StatusText == @"Recycling (1/1): C:\test\root\app\bin — 3/7 work points");
+
+        releaseRecycle.Set();
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+
+        harness.Recycle.RecycledPaths.Should().Equal(@"C:\test\root\app\bin");
+        main.Progress.StatusText.Should().StartWith("Cleanup complete: 1 recycled");
+    }
+
+    [Fact]
     public async Task Pause_holds_cleanup_between_items_and_resume_continues_it()
     {
         GatedMeasureFileSystem? gate = null;
@@ -634,6 +674,49 @@ public sealed class MainViewModelTests
         main.Findings.GetFindings().Single(f => f.Path == @"C:\test\root\lib\bin").Status.Should().Be(FindingStatus.Recycled);
         main.Findings.ActionableCount.Should().Be(0);
         main.CleanupCommandText.Should().Be("Clean up marked…");
+    }
+
+    [Fact]
+    public async Task Cancel_during_a_recycle_keeps_the_cancellation_message_while_the_item_finishes()
+    {
+        GatedMeasureFileSystem? gate = null;
+        MainViewModel? main = null;
+        string? statusAfterLateProgress = null;
+        using var inRecycle = new ManualResetEventSlim(false);
+        using var releaseRecycle = new ManualResetEventSlim(false);
+        var harness = new MainHarness(
+            wrap: disk => gate = new GatedMeasureFileSystem(disk, @"C:\test\root\app\bin"),
+            configure: h => h.Recycle.OnRecycle = progress =>
+            {
+                inRecycle.Set();
+                releaseRecycle.Wait(TimeSpan.FromSeconds(10));
+                progress?.Report(new RecycleProgress(5, 7));
+                statusAfterLateProgress = main!.Progress.StatusText;
+            });
+        using var gated = gate!;
+        main = harness.Main;
+        await RunHeadlessAsync(() => main.ScanCommand.ExecuteAsync(null));
+        foreach (var row in main.Findings.VisibleFindings.ToList())
+        {
+            row.Decision = CleanupDecision.Recycle;
+        }
+
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        gated.Armed = true;
+        var cleanup = Task.Run(() => main.CleanupCommand.ExecuteAsync(null));
+        gated.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        gated.Gate.Set();
+        inRecycle.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        main.CancelOperationCommand.Execute(null);
+        main.Progress.StatusText.Should().Be("Cancellation requested; finishing the current item…");
+
+        releaseRecycle.Set();
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+
+        statusAfterLateProgress.Should().Be("Cancellation requested; finishing the current item…");
+        main.Progress.StatusText.Should().StartWith(
+            "Cleanup complete: 1 recycled, 0 archived, 0 permanently deleted, 0 skipped, 0 failed, 0 cancelled;");
     }
 
     [Fact]
@@ -1242,6 +1325,14 @@ public sealed class MainViewModelTests
             return new DirectoryMeasure();
         }
 
+        public DirectoryMeasure VerifyDirectory(
+            string path,
+            ProtectedContentCheck check,
+            CancellationToken cancellationToken)
+        {
+            return new DirectoryMeasure();
+        }
+
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
         {
             return [];
@@ -1292,6 +1383,14 @@ public sealed class MainViewModelTests
             return _inner.MeasureDirectory(path, check, cancellationToken, excludedDirectories);
         }
 
+        public DirectoryMeasure VerifyDirectory(
+            string path,
+            ProtectedContentCheck check,
+            CancellationToken cancellationToken)
+        {
+            return _inner.VerifyDirectory(path, check, cancellationToken);
+        }
+
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
         {
             return _inner.FindLargestFiles(rootPath, maxResults, cancellationToken);
@@ -1338,13 +1437,17 @@ public sealed class MainViewModelTests
             CancellationToken cancellationToken,
             IReadOnlySet<string>? excludedDirectories = null)
         {
-            if (Armed && PathText.EqualsPath(path, _gatePath) && Interlocked.Exchange(ref _entered, 1) == 0)
-            {
-                Entered.Set();
-                Gate.Wait(TimeSpan.FromSeconds(10));
-            }
-
+            WaitIfArmed(path);
             return _inner.MeasureDirectory(path, check, cancellationToken, excludedDirectories);
+        }
+
+        public DirectoryMeasure VerifyDirectory(
+            string path,
+            ProtectedContentCheck check,
+            CancellationToken cancellationToken)
+        {
+            WaitIfArmed(path);
+            return _inner.VerifyDirectory(path, check, cancellationToken);
         }
 
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
@@ -1356,6 +1459,15 @@ public sealed class MainViewModelTests
         {
             Entered.Dispose();
             Gate.Dispose();
+        }
+
+        private void WaitIfArmed(string path)
+        {
+            if (Armed && PathText.EqualsPath(path, _gatePath) && Interlocked.Exchange(ref _entered, 1) == 0)
+            {
+                Entered.Set();
+                Gate.Wait(TimeSpan.FromSeconds(10));
+            }
         }
     }
 
