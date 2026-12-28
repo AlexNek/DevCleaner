@@ -42,6 +42,10 @@
                    HorizontalAlignment="Center"
                    FontSize="12"
                    Foreground="{StaticResource DcTextPrimaryBrush}">
+            <Hyperlink x:Name="DocsLink" Click="DocsLink_Click">
+                <Run Text="Documentation" />
+            </Hyperlink>
+            <Run Text=" · " />
             <Hyperlink x:Name="RepoLink" Click="RepoLink_Click">
                 <Run x:Name="RepoLinkText" />
             </Hyperlink>

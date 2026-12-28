@@ -1,0 +1,99 @@
+site_name: DevCleaner User Manual
+site_description: User manual for DevCleaner — developer build artifact cleaner
+site_url: https://alexnek.github.io/DevCleaner/
+repo_url: https://github.com/AlexNek/DevCleaner
+repo_name: AlexNek/DevCleaner
+
+theme:
+  name: material
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.instant
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - The Main Window: getting-started/main-window.md
+      - First Cleanup: getting-started/first-cleanup.md
+  - Profiles & Roots: profiles-and-roots.md
+  - Scanning: scanning.md
+  - Findings:
+      - Review Overview: findings/overview.md
+      - Charts: findings/charts.md
+      - Filters & Search: findings/filters-and-search.md
+      - Decisions: findings/decisions.md
+      - Investigation: findings/investigation.md
+  - Cleanup:
+      - Confirmation: cleanup/confirmation.md
+      - Deletion Modes: cleanup/deletion-modes.md
+      - Pausing & Resuming: cleanup/pause-resume.md
+  - Templates & Rules:
+      - Built-in Templates: templates-and-rules/built-in.md
+      - Custom Rules: templates-and-rules/custom-rules.md
+      - Settings: settings.md
+  - History & Reports: history-and-reports.md
+  - Safety Model: safety.md
+  - Auto-Update: auto-update.md
+  - Troubleshooting: troubleshooting.md
+  - FAQ: faq.md
+  - Possible Future Features: roadmap.md
+
+plugins:
+  - search
+  - glightbox
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.keys
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/AlexNek/DevCleaner

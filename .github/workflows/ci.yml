@@ -17,10 +17,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
 
       - name: Restore
         run: dotnet restore DevCleaner.slnx
@@ -30,3 +28,26 @@ jobs:
 
       - name: Test
         run: dotnet test DevCleaner.slnx --no-restore --no-build -c Release --verbosity minimal
+
+  # Packaging is verified here on the branches it ships from, and for real — with the artifacts
+  # uploaded — by Release Installer on a tag. A pull request does not wait on the self-contained
+  # publishes and the WiX chain to review a change.
+  installer:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup environment
+        id: setup-env
+        uses: ./.github/actions/setup-env
+
+      - name: Build and verify installer
+        uses: ./.github/actions/build-installer
+        with:
+          version: ${{ steps.setup-env.outputs.version }}
+          upload: 'false'

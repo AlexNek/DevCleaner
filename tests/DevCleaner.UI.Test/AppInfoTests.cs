@@ -32,4 +32,10 @@ public sealed class AppInfoTests
     {
         AppInfo.RepositoryUrl.Should().StartWith("https://");
     }
+
+    [Fact]
+    public void DocumentationUrl_points_to_the_https_documentation_site()
+    {
+        AppInfo.DocumentationUrl.Should().StartWith("https://");
+    }
 }

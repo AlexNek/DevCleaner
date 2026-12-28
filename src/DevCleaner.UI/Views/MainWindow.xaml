@@ -811,9 +811,14 @@
                                Command="{Binding OpenSettingsCommand}"
                                IsEnabled="{Binding IsIdle}" />
                     <ui:Button Style="{StaticResource DcToolbarButtonStyle}"
+                               Icon="{ui:SymbolIcon BookOpen24}"
+                               Content="Documentation"
+                               ToolTip="Open the DevCleaner user manual in your browser"
+                               Command="{Binding OpenDocumentationCommand}" />
+                    <ui:Button Style="{StaticResource DcToolbarButtonStyle}"
                                Icon="{ui:SymbolIcon Info24}"
                                Content="About"
-                               ToolTip="Version, project link and update check"
+                               ToolTip="Version, documentation and repository links, and update check"
                                Command="{Binding ShowAboutCommand}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1"

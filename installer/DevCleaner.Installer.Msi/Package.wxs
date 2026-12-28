@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <!-- Single source of truth. This MSI defines the entire product (files,
+       shortcuts, registry, upgrade rules) and is built into BOTH distribution
+       formats from the same sources:
+       - Individual users: the Burn bundle exe (DevCleaner-Setup-*.exe) wraps
+         this MSI with the custom WPF wizard.
+       - Enterprise deployments: this MSI is used directly, with its full
+         interactive wizard (Welcome > License > Install folder > Progress >
+         Finish) or silently: msiexec /i DevCleaner-x.y.z.msi /qn
+         INSTALLFOLDER=D:\Apps\DevCleaner. Re-running the same package (or
+         Modify/Uninstall in Apps & features) shows the maintenance dialogs
+         (Change / Repair / Remove); a freshly built MSI has a new ProductCode
+         and therefore runs the upgrade wizard instead. -->
+  <Package Name="DevCleaner $(var.ProductVersion)"
+           Manufacturer="DevCleaner Contributors"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="6E1B7C4A-2F5D-4D9E-A3C8-9B7F1E2D4A65"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="DevCleaner - Developer Build Artifact Cleaner" />
+
+    <!-- Keep DowngradeErrorMessage <= 255 chars: MSI LaunchCondition.Description
+         is an S255 column; longer strings trip ICE03 and get truncated. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer DevCleaner is installed; this setup (v$(var.ProductVersion)) cannot downgrade it. To repair or change DevCleaner, re-run the matching installer. To install this version, uninstall it first. Latest: github.com/AlexNek/DevCleaner/releases"
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- The icon Settings > Apps draws for this product. This property names a
+         row of the `Icon` table, and it is the declaration the build gates read
+         (`Test-InstallerDeclarations.ps1`, `Test-InstallerParity.ps1`).
+         Windows Installer does not write `DisplayIcon` to the Uninstall key on
+         its own, so the value is authored by the package itself (ArpIcon.wxs, a
+         RegistryValue in this product's own Uninstall key), and the file it
+         names is installed outside the payload so the entry keeps its icon even
+         when the application's own files are replaced. This property stays
+         because a package that names an ARP icon is a declaration the product
+         makes about itself, and both gates require it. -->
+    <Icon Id="ArpProductIcon.ico" SourceFile="..\DevCleaner.Installer.UI\Assets\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ArpProductIcon.ico" />
+
+    <!-- Full interactive wizard for standalone runs (fresh install and
+         maintenance); when executed via the bundle, Burn runs the MSI
+         silently so this UI never appears - the bundle's WPF wizard leads
+         instead. -->
+    <ui:WixUI Id="WixUI_InstallDir" />
+    <WixVariable Id="WixUILicenseRtf" Value="..\DevCleaner.Installer.UI\LICENSE.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="..\DevCleaner.Installer.UI\Assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="..\DevCleaner.Installer.UI\Assets\dialog.bmp" />
+
+    <!-- Install directory - set by the bundle via INSTALLFOLDER=<path>, or
+         chosen on the wizard's folder page during interactive runs. -->
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+
+    <!-- Desktop shortcut switch (condition of the DesktopShortcut component).
+         Default 0 = off, matching the bundle wizard default. The bundle
+         overrides it from the wizard checkbox; it is Secure so both paths
+         evaluate the component identically. -->
+    <Property Id="INSTALLDESKTOPSHORTCUT" Secure="yes" Value="0" />
+
+    <Feature Id="Main" Title="DevCleaner" Level="1">
+      <ComponentGroupRef Id="PublishFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+      <ComponentGroupRef Id="ArpIcon" />
+    </Feature>
+
+  </Package>
+
+</Wix>

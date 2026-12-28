@@ -1,0 +1,51 @@
+name: Setup build environment
+description: Checkout, install GitVersion, resolve the version, install the .NET SDK, warm the NuGet cache.
+
+outputs:
+  version:
+    description: Resolved MajorMinorPatch version from GitVersion.
+    value: ${{ steps.gitversion.outputs.majorMinorPatch }}
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure full git history with branches and tags
+      shell: bash
+      run: |
+        # Fetch all tags (needed for GitVersion to find version source)
+        git fetch --tags --force origin
+        # Create local master branch ref if it doesn't exist (needed for source-branches resolution)
+        if git rev-parse --verify origin/master >/dev/null 2>&1; then
+          git branch master origin/master 2>/dev/null || true
+        elif git rev-parse --verify origin/main >/dev/null 2>&1; then
+          git branch main origin/main 2>/dev/null || true
+        fi
+        echo "--- Local branches ---"
+        git branch
+        echo "--- Tags ---"
+        git tag
+
+    - name: Install GitVersion
+      uses: gittools/actions/gitversion/setup@v4.7.0
+      with:
+        versionSpec: '6.x'
+
+    - name: Determine Version
+      id: gitversion
+      uses: gittools/actions/gitversion/execute@v4.7.0
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '11.0.x'
+
+    # setup-dotnet does not cache packages, so every run used to download the whole graph
+    # (WPF-UI, Serilog, SkiaSharp, the test SDKs) from nuget.org before the first compile.
+    # The key is the set of declared packages, so a changed PackageReference starts a fresh cache.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-

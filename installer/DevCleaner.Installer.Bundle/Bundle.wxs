@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Bundle Name="DevCleaner $(var.ProductVersion)"
+          ProviderKey="3C8F5A21-7D4E-4A6B-9C2F-8E1D6B3A5F72"
+          Manufacturer="DevCleaner Contributors"
+          Version="$(var.ProductVersion)"
+          UpgradeCode="9A4D2E7B-6C1F-4B8A-8E3D-5F2A7C9B1D40"
+          IconSourceFile="..\DevCleaner.Installer.UI\Assets\app.ico"
+          AboutUrl="https://github.com/AlexNek/DevCleaner"
+          HelpUrl="https://github.com/AlexNek/DevCleaner/issues"
+          UpdateUrl="https://github.com/AlexNek/DevCleaner/releases">
+
+    <!-- Custom WPF wizard bootstrapper application (DevCleaner.Installer.UI).
+         Published by build-installer-wix.ps1 before this project builds.
+         Handles full UI, silent /passive /quiet runs (app autoupdate) and
+         ARP uninstall/repair actions. -->
+    <BootstrapperApplication
+      SourceFile="..\DevCleaner.Installer.UI\bin\publish\DevCleaner.Installer.UI.exe">
+      <?include ..\DevCleaner.Installer.UI\bin\BootstrapperApplicationPayloads.wxi ?>
+    </BootstrapperApplication>
+
+    <!-- The folder the installation itself recorded. The MSI's
+         RegistryInstallPath component writes INSTALLFOLDER into this value on
+         every install, so an update, repair, modify or uninstall driven by this
+         Setup exe reads the product's own location instead of deriving one from
+         the compiled default. The search only sets the variable when the value
+         exists, so a machine without that record keeps the formatted default
+         below. The registry view is left at its default so the search matches
+         this bundle's bitness, which is the bitness of the package that wrote the
+         value: an x86 package writes it into the 32-bit view (WOW6432Node), which
+         a forced 64-bit search misses and answers with the compiled default - the
+         relocation this search prevents. -->
+    <util:RegistrySearch
+      Id="RecordedInstallPath"
+      Root="HKLM"
+      Key="Software\DevCleaner"
+      Value="InstallPath"
+      Variable="InstallFolder" />
+
+    <!-- Default install location; the Options page editbox is bound to this variable.
+         Type="formatted" makes Burn resolve [ProgramFiles64Folder] when the value is
+         read (a plain string Variable would keep the brackets literally). -->
+    <Variable Name="InstallFolder"
+              Type="formatted"
+              Value="[ProgramFiles64Folder]DevCleaner" />
+
+    <Variable Name="InstallDesktopShortcut"
+              Type="numeric"
+              Value="0"
+              Persisted="yes" />
+
+    <!-- Install chain -->
+    <Chain DisableSystemRestore="yes">
+
+      <!-- DevCleaner MSI -->
+      <MsiPackage Id="DevCleanerMsi"
+                  SourceFile="!(bindpath.DevCleaner.Installer.Msi)\DevCleaner.msi">
+        <!-- INSTALLFOLDER is an input to every install-shaped action, never an
+             output of it: InstallFolder holds the folder this machine's
+             installation recorded, or the Program Files default on a clean
+             machine, so passing it here makes the bundle and the MSI agree by
+             construction. It is supplied unconditionally: gating it on NOT
+             WixBundleInstalled let the compiled default reach the MSI during a
+             version-to-version upgrade - that variable is 0 in an upgrade -
+             which relocated the product. -->
+        <MsiProperty Name="INSTALLFOLDER" Value="[InstallFolder]" />
+        <MsiProperty Name="INSTALLDESKTOPSHORTCUT" Value="[InstallDesktopShortcut]" />
+      </MsiPackage>
+
+    </Chain>
+
+  </Bundle>
+
+</Wix>

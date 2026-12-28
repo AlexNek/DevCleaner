@@ -93,4 +93,9 @@ public partial class AboutDialog : Window
     {
         _shellService.OpenUrl(AppInfo.RepositoryUrl);
     }
+
+    private void DocsLink_Click(object sender, RoutedEventArgs e)
+    {
+        _shellService.OpenUrl(AppInfo.DocumentationUrl);
+    }
 }

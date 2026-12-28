@@ -25,6 +25,8 @@ public static class AppInfo
 
     public static string RepositoryUrl { get; } = "https://github.com/AlexNek/DevCleaner";
 
+    public static string DocumentationUrl { get; } = "https://alexnek.github.io/DevCleaner/";
+
     /// <summary>Short version string, e.g. "1.2.3" or "1.2.3 (build 44)".</summary>
     public static string Version { get; } = BuildVersion();
 

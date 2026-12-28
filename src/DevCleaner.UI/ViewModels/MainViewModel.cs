@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly RuleAuthoringHandler _ruleAuthoring;
     private readonly ScanSessionHandler _sessionHandler;
     private readonly IDialogService _dialogs;
+    private readonly IShellService _shellService;
     private readonly ILogger<MainViewModel> _logger;
     private readonly SettingsViewModel _settingsViewModel;
     private UserSettings _settings = new();
@@ -61,6 +62,7 @@ public sealed partial class MainViewModel : ObservableObject
         _ruleAuthoring = ruleAuthoring;
         _sessionHandler = sessionHandler;
         _dialogs = dialogs;
+        _shellService = shellService;
         _logger = logger;
 
         Update = new UpdateInfoBarViewModel(updateService, shellService);
@@ -435,6 +437,12 @@ public sealed partial class MainViewModel : ObservableObject
     private void ShowAbout()
     {
         _dialogs.ShowAbout();
+    }
+
+    [RelayCommand]
+    private void OpenDocumentation()
+    {
+        _shellService.OpenUrl(AppInfo.DocumentationUrl);
     }
 
     private bool CanCancelOperation()

@@ -1099,6 +1099,16 @@ public sealed class MainViewModelTests
         harness.Dialogs.AboutShownCount.Should().Be(1);
     }
 
+    [Fact]
+    public void Open_documentation_command_opens_the_documentation_site()
+    {
+        var harness = new MainHarness();
+
+        harness.Main.OpenDocumentationCommand.Execute(null);
+
+        harness.Shell.OpenedUrls.Should().Equal(AppInfo.DocumentationUrl);
+    }
+
     private sealed class MainHarness
     {
         public MainHarness(
