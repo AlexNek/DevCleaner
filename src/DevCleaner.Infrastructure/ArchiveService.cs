@@ -12,71 +12,27 @@ namespace DevCleaner.Infrastructure;
 public sealed class ArchiveService : IArchiveService
 {
     private readonly ILogger<ArchiveService> _logger;
+    private readonly ISystemEnvironment _environment;
 
-    public ArchiveService(ILogger<ArchiveService> logger)
+    public ArchiveService(ILogger<ArchiveService> logger, ISystemEnvironment environment)
     {
         _logger = logger;
+        _environment = environment;
     }
 
     public ArchiveMoveResult Move(string sourcePath, string destinationPath)
     {
         var source = PathText.Normalize(sourcePath);
         var destination = PathText.Normalize(destinationPath);
-        if (source.Length == 0 || destination.Length == 0)
+        var problem = DescribeRequestProblem(source, destination, out var sourceIsDirectory);
+        if (problem is not null)
         {
-            return ArchiveMoveResult.Fail("Source or destination path is empty.");
-        }
-
-        if (!PathText.IsAbsolute(source) || !PathText.IsAbsolute(destination))
-        {
-            return ArchiveMoveResult.Fail("Archive source and destination must be absolute paths.");
-        }
-
-        if (PathText.IsSameOrWithin(source, destination))
-        {
-            return ArchiveMoveResult.Fail("Archive destination cannot be inside the source.");
-        }
-
-        var sourceIsDirectory = Directory.Exists(source);
-        var sourceIsFile = File.Exists(source);
-        if (!sourceIsDirectory && !sourceIsFile)
-        {
-            return ArchiveMoveResult.Fail("Source no longer exists.");
-        }
-
-        if (DestinationExists(destination))
-        {
-            return ArchiveMoveResult.Collision();
+            return problem;
         }
 
         try
         {
-            var parent = Path.GetDirectoryName(destination);
-            if (!string.IsNullOrEmpty(parent))
-            {
-                Directory.CreateDirectory(parent);
-            }
-
-            if (DestinationExists(destination))
-            {
-                return ArchiveMoveResult.Collision();
-            }
-
-            if (IsSameVolume(source, destination))
-            {
-                MoveOnSameVolume(source, destination, sourceIsDirectory);
-            }
-            else if (sourceIsDirectory)
-            {
-                MoveDirectoryAcrossVolumes(source, destination);
-            }
-            else
-            {
-                File.Copy(source, destination, overwrite: false);
-                File.Delete(source);
-            }
-
-            return ArchiveMoveResult.Ok();
+            return PerformMove(source, destination, sourceIsDirectory);
         }
         catch (IOException ex) when (DestinationExists(destination))
         {
@@ -88,6 +44,68 @@ public sealed class ArchiveService : IArchiveService
             _logger.LogWarning(ex, "Archiving {Source} to {Destination} failed", source, destination);
             return ArchiveMoveResult.Fail($"Archive move failed: {ex.Message}");
         }
+    }
+
+    /// <summary>Reports why the request cannot be attempted, or null when it may be; also resolves the source kind.</summary>
+    private static ArchiveMoveResult? DescribeRequestProblem(string source, string destination, out bool sourceIsDirectory)
+    {
+        if (source.Length == 0 || destination.Length == 0)
+        {
+            sourceIsDirectory = false;
+            return ArchiveMoveResult.Fail("Source or destination path is empty.");
+        }
+
+        if (!PathText.IsAbsolute(source) || !PathText.IsAbsolute(destination))
+        {
+            sourceIsDirectory = false;
+            return ArchiveMoveResult.Fail("Archive source and destination must be absolute paths.");
+        }
+
+        if (PathText.IsSameOrWithin(source, destination))
+        {
+            sourceIsDirectory = false;
+            return ArchiveMoveResult.Fail("Archive destination cannot be inside the source.");
+        }
+
+        sourceIsDirectory = Directory.Exists(source);
+        var sourceIsFile = File.Exists(source);
+        if (!sourceIsDirectory && !sourceIsFile)
+        {
+            return ArchiveMoveResult.Fail("Source no longer exists.");
+        }
+
+        return DestinationExists(destination) ? ArchiveMoveResult.Collision() : null;
+    }
+
+    /// <summary>Creates the parent folder, re-checks the collision, then moves or copies the source across.</summary>
+    private ArchiveMoveResult PerformMove(string source, string destination, bool sourceIsDirectory)
+    {
+        var parent = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        if (DestinationExists(destination))
+        {
+            return ArchiveMoveResult.Collision();
+        }
+
+        if (ArchiveLayout.IsSameVolume(_environment, destination, source))
+        {
+            MoveOnSameVolume(source, destination, sourceIsDirectory);
+        }
+        else if (sourceIsDirectory)
+        {
+            MoveDirectoryAcrossVolumes(source, destination);
+        }
+        else
+        {
+            File.Copy(source, destination, overwrite: false);
+            File.Delete(source);
+        }
+
+        return ArchiveMoveResult.Ok();
     }
 
     private static void MoveOnSameVolume(string source, string destination, bool sourceIsDirectory)
@@ -162,12 +180,5 @@ public sealed class ArchiveService : IArchiveService
     private static bool DestinationExists(string destination)
     {
         return Directory.Exists(destination) || File.Exists(destination);
-    }
-
-    private static bool IsSameVolume(string source, string destination)
-    {
-        var sourceRoot = Path.GetPathRoot(source) ?? string.Empty;
-        var destinationRoot = Path.GetPathRoot(destination) ?? string.Empty;
-        return sourceRoot.Length > 0 && string.Equals(sourceRoot, destinationRoot, StringComparison.OrdinalIgnoreCase);
     }
 }

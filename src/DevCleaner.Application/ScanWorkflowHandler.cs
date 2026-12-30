@@ -45,7 +45,18 @@ public sealed class ScanWorkflowHandler
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(settings);
         var startedUtc = _clock.UtcNow;
+        var run = PrepareRun(profile, settings);
+        var rootWarnings = _broadRootAnalyzer.Analyze(profile, cancellationToken);
+        var discovery = RunTraversal(profile, run, findingProgress, progress, cancellationToken);
+        var analysis = await AnalyzeAsync(
+            discovery, run, profile, settings, findingProgress, progress, cancellationToken).ConfigureAwait(false);
 
+        return BuildResult(discovery, analysis, rootWarnings, startedUtc);
+    }
+
+    /// <summary>Resolves the templates, rules and cached index the run works on.</summary>
+    private ScanRun PrepareRun(Profile profile, UserSettings settings)
+    {
         var hiddenBuiltIns = settings.HiddenBuiltInTemplateIds ?? [];
         var templates = _ruleStore.LoadBuiltInTemplates()
             .Where(template => !hiddenBuiltIns.Contains(template.Id, StringComparer.OrdinalIgnoreCase))
@@ -59,38 +70,67 @@ public sealed class ScanWorkflowHandler
         var activeRules = rules
             .Where(rule => profile.CustomRuleIds.Contains(rule.Id, StringComparer.OrdinalIgnoreCase))
             .ToList();
-        var archiveDirectory = ResolveArchiveDirectory(profile, settings);
+        var archiveDirectory = ArchiveHandler.ResolveArchiveDirectory(profile, settings);
         var signature = ScanIndexSignature.Compute(profile, templates, activeRules, archiveDirectory);
         var cachedIndex = LoadIndex(profile.Id, profile, templates, activeRules, archiveDirectory);
 
-        var rootWarnings = _broadRootAnalyzer.Analyze(profile, cancellationToken);
+        return new ScanRun(templates, templatesById, activeRules, archiveDirectory, signature, cachedIndex);
+    }
+
+    /// <summary>Discovers the candidates and keeps the index that lets the next run skip the listing walk.</summary>
+    private DiscoveryResult RunTraversal(
+        Profile profile,
+        ScanRun run,
+        IProgress<Finding>? findingProgress,
+        IProgress<ScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         var traversal = new ScanTraversal(
             _fileSystem,
             profile,
-            templates,
-            activeRules,
-            archiveDirectory,
+            run.Templates,
+            run.ActiveRules,
+            run.ArchiveDirectory,
             findingProgress,
             progress,
-            cachedIndex);
-        var discovery = traversal.Run(templates, cancellationToken);
+            run.CachedIndex);
+        var discovery = traversal.Run(run.Templates, cancellationToken);
         if (!discovery.WasCancelled)
         {
-            SaveIndex(profile.Id, traversal.BuildIndex(signature));
+            SaveIndex(profile.Id, traversal.BuildIndex(run.Signature));
         }
 
+        return discovery;
+    }
+
+    private Task<AnalysisResult> AnalyzeAsync(
+        DiscoveryResult discovery,
+        ScanRun run,
+        Profile profile,
+        UserSettings settings,
+        IProgress<Finding>? findingProgress,
+        IProgress<ScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         var thresholdDays = profile.AgeThresholdDays ?? settings.AgeThresholdDays;
-        var analysis = await _scanEngine.AnalyzeAsync(
+        return _scanEngine.AnalyzeAsync(
             discovery.Candidates,
-            templatesById,
+            run.TemplatesById,
             profile.ProtectionLevel,
             thresholdDays,
             _clock.UtcNow,
             findingProgress,
             progress,
             discovery.DirectoriesVisited,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
+    }
 
+    private ScanResult BuildResult(
+        DiscoveryResult discovery,
+        AnalysisResult analysis,
+        IReadOnlyList<RootWarning> rootWarnings,
+        DateTime startedUtc)
+    {
         var warnings = discovery.Warnings
             .Concat(rootWarnings.Select(warning => warning.Message))
             .ToList();
@@ -113,6 +153,15 @@ public sealed class ScanWorkflowHandler
             Elapsed = elapsed,
         };
     }
+
+    /// <summary>Everything the resolved run state carries between the scan steps.</summary>
+    private sealed record ScanRun(
+        IReadOnlyList<CleanupTemplate> Templates,
+        IReadOnlyDictionary<string, CleanupTemplate> TemplatesById,
+        IReadOnlyList<CustomRule> ActiveRules,
+        string? ArchiveDirectory,
+        string Signature,
+        ScanDirectoryIndex? CachedIndex);
 
     private ScanDirectoryIndex? LoadIndex(
         string profileId,
@@ -156,12 +205,5 @@ public sealed class ScanWorkflowHandler
         {
             _logger.LogWarning(ex, "Could not save the discovery index for profile {ProfileId}", profileId);
         }
-    }
-
-    private static string? ResolveArchiveDirectory(Profile profile, UserSettings settings)
-    {
-        return string.IsNullOrWhiteSpace(profile.ArchiveDirectory)
-            ? settings.DefaultArchiveDirectory
-            : profile.ArchiveDirectory;
     }
 }

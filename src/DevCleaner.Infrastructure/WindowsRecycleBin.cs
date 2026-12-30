@@ -92,22 +92,7 @@ public sealed class WindowsRecycleBin : IRecycleBin
             ShellRecycleApi.ThrowIfFailed(operation.PerformOperations());
 
             ShellRecycleApi.ThrowIfFailed(operation.GetAnyOperationsAborted(out var aborted));
-            if (aborted)
-            {
-                return OperationResult.Fail("Recycle Bin failed: The operation was aborted.");
-            }
-
-            if (sink.DeleteResult is { } deleteResult && deleteResult < 0)
-            {
-                return OperationResult.Fail($"Recycle Bin failed: {ShellRecycleApi.DescribeHResult(deleteResult)}");
-            }
-
-            if (Directory.Exists(path) || File.Exists(path))
-            {
-                return OperationResult.Fail("Recycle Bin failed: The item is still on disk after the operation.");
-            }
-
-            return OperationResult.Ok();
+            return DescribeRecycleOutcome(path, aborted, sink);
         }
         finally
         {
@@ -124,5 +109,29 @@ public sealed class WindowsRecycleBin : IRecycleBin
             GC.KeepAlive(sink);
             Marshal.ReleaseComObject(operation);
         }
+    }
+
+    /// <summary>
+    /// Turns a performed operation into the reported outcome: an abort, a sink-level failure, or the
+    /// item still being on disk all fail the recycle; only a gone item counts as moved.
+    /// </summary>
+    private static OperationResult DescribeRecycleOutcome(string path, bool aborted, RecycleProgressSink sink)
+    {
+        if (aborted)
+        {
+            return OperationResult.Fail("Recycle Bin failed: The operation was aborted.");
+        }
+
+        if (sink.DeleteResult is { } deleteResult && deleteResult < 0)
+        {
+            return OperationResult.Fail($"Recycle Bin failed: {ShellRecycleApi.DescribeHResult(deleteResult)}");
+        }
+
+        if (Directory.Exists(path) || File.Exists(path))
+        {
+            return OperationResult.Fail("Recycle Bin failed: The item is still on disk after the operation.");
+        }
+
+        return OperationResult.Ok();
     }
 }

@@ -371,14 +371,14 @@ public sealed class FileSystemEnumeratorTests
         var existing = temp.Combine("sub");
         Directory.CreateDirectory(existing);
 
-        var ready = FileSystemEnumerator.CheckDirectory(existing);
-        ready.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Ready);
+        var ready = DirectoryChecks.CheckDirectory(existing);
+        ready.Outcome.Should().Be(DirectoryChecks.DirectoryCheckOutcome.Ready);
         ready.Info.Should().NotBeNull();
         ready.Reason.Should().BeNull();
 
         var missing = temp.Combine("sub", "gone");
-        var result = FileSystemEnumerator.CheckDirectory(missing);
-        result.Outcome.Should().Be(FileSystemEnumerator.DirectoryCheckOutcome.Missing);
+        var result = DirectoryChecks.CheckDirectory(missing);
+        result.Outcome.Should().Be(DirectoryChecks.DirectoryCheckOutcome.Missing);
         result.Reason.Should().Be("Directory not found.");
         result.Info.Should().BeNull();
     }

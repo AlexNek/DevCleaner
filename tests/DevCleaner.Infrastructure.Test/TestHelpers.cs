@@ -1,4 +1,5 @@
 using System.IO;
+using AutoUpdaterDotNET;
 using DevCleaner.Domain;
 using Microsoft.Extensions.Logging;
 
@@ -48,6 +49,34 @@ public sealed class FakeApplicationLifetime : IApplicationLifetime
     public int ShutdownCalls { get; private set; }
 
     public void Shutdown() => ShutdownCalls++;
+}
+
+/// <summary>
+/// Stands in for the updater library's static facade: records the start request and lets a test
+/// raise the two callbacks the library would have raised, carrying its own argument instances.
+/// </summary>
+public sealed class FakeAutoUpdaterGateway : IAutoUpdaterGateway
+{
+    public event Action<ParseUpdateInfoEventArgs>? ParseUpdateInfo;
+
+    public event Action<UpdateInfoEventArgs>? CheckForUpdate;
+
+    public List<string> StartedUrls { get; } = [];
+
+    public List<bool> ReportedErrorFlags { get; } = [];
+
+    public List<Version> InstalledVersions { get; } = [];
+
+    public void Start(string feedUrl, bool reportErrors, Version installedVersion)
+    {
+        StartedUrls.Add(feedUrl);
+        ReportedErrorFlags.Add(reportErrors);
+        InstalledVersions.Add(installedVersion);
+    }
+
+    public void RaiseParseUpdateInfo(ParseUpdateInfoEventArgs args) => ParseUpdateInfo?.Invoke(args);
+
+    public void RaiseCheckForUpdate(UpdateInfoEventArgs args) => CheckForUpdate?.Invoke(args);
 }
 
 /// <summary>Captures formatted log messages for assertions that do not need a mocking library.</summary>

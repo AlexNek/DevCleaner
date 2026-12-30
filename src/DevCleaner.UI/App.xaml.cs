@@ -100,21 +100,41 @@ public partial class App : System.Windows.Application
 
     private static void ConfigureServices(IServiceCollection services, StoragePaths paths, IConfiguration configuration)
     {
+        RegisterFoundations(services, paths, configuration);
+        RegisterFileSystemServices(services);
+        RegisterStores(services, paths);
+        RegisterHandlers(services);
+        RegisterUserInterface(services);
+    }
+
+    /// <summary>The values everything else reads, the clock, and the update service over its feed URL.</summary>
+    private static void RegisterFoundations(IServiceCollection services, StoragePaths paths, IConfiguration configuration)
+    {
         services.AddSingleton(paths);
         services.AddSingleton(configuration);
         services.AddSingleton<IClock, SystemClock>();
-        services.AddSingleton<IFileSystemEnumerator, FileSystemEnumerator>();
-        services.AddSingleton<ISystemEnvironment, SystemEnvironment>();
-        services.AddSingleton<IShellService, ShellService>();
         services.AddSingleton<IApplicationLifetime, WpfApplicationLifetime>();
         services.AddSingleton<IUpdateService>(provider => new UpdateService(
             provider.GetRequiredService<ILogger<UpdateService>>(),
             configuration["Update:Url"] ?? string.Empty,
             provider.GetRequiredService<IApplicationLifetime>()));
+    }
+
+    /// <summary>Everything that reaches the disk or the shell on the user's behalf.</summary>
+    private static void RegisterFileSystemServices(IServiceCollection services)
+    {
+        services.AddSingleton<IFileSystemEnumerator, FileSystemEnumerator>();
+        services.AddSingleton<ISystemEnvironment, SystemEnvironment>();
+        services.AddSingleton<IShellService, ShellService>();
         services.AddSingleton<IRecycleBin, WindowsRecycleBin>();
         services.AddSingleton<IPermanentDeletionService, PermanentDeletionService>();
         services.AddSingleton<IArchiveService, ArchiveService>();
         services.AddSingleton<IReportExporter, ReportExporter>();
+    }
+
+    /// <summary>JSON-backed stores over the shipped <see cref="StoragePaths"/> folders.</summary>
+    private static void RegisterStores(IServiceCollection services, StoragePaths paths)
+    {
         services.AddSingleton<IRuleStore>(provider => new JsonRuleStore(
             paths.TemplatesDirectory,
             paths.RulesDirectory,
@@ -142,7 +162,11 @@ public partial class App : System.Windows.Application
                 () => ResolveSessionsDirectory(settingsStore.Load(), paths),
                 provider.GetRequiredService<ILoggerFactory>().CreateLogger("ScanIndex"));
         });
+    }
 
+    /// <summary>One handler per workflow, resolved by the view models that orchestrate it.</summary>
+    private static void RegisterHandlers(IServiceCollection services)
+    {
         services.AddSingleton<ScanWorkflowHandler>();
         services.AddSingleton<InvestigateHandler>();
         services.AddSingleton<DecideHandler>();
@@ -152,7 +176,11 @@ public partial class App : System.Windows.Application
         services.AddSingleton<RuleAuthoringHandler>();
         services.AddSingleton<SettingsHandler>();
         services.AddSingleton<ScanSessionHandler>();
+    }
 
+    /// <summary>The dialog seam, the main window and its view model.</summary>
+    private static void RegisterUserInterface(IServiceCollection services)
+    {
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();
