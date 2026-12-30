@@ -54,6 +54,16 @@ public sealed class ArchiveAndRuleValidationTests
         ArchiveLayout.IsSameVolume(environment, @"C:\archive", @"C:\test\root").Should().BeTrue();
         ArchiveLayout.IsSameVolume(environment, @"D:\archive", @"C:\test\root").Should().BeFalse();
         ArchiveLayout.IsSameVolume(environment, "", @"C:\test\root").Should().BeFalse();
+        // Device-namespace UNC paths name the real server and share two segments deeper, so
+        // the "\\.\UNC" prefix alone must never make two different shares look like one volume.
+        ArchiveLayout.IsSameVolume(environment, @"\\.\UNC\server\backups\archive", @"\\.\UNC\server\work\root")
+            .Should().BeFalse();
+        ArchiveLayout.IsSameVolume(environment, @"\\.\UNC\alpha\work\root", @"\\.\UNC\beta\work\root")
+            .Should().BeFalse();
+        ArchiveLayout.IsSameVolume(environment, @"\\.\UNC\server\work\other", @"\\.\UNC\server\work\root")
+            .Should().BeTrue();
+        ArchiveLayout.IsSameVolume(environment, @"\\.\C:\backup", @"\\.\UNC\server\work\root").Should().BeFalse();
+        ArchiveLayout.IsSameVolume(environment, @"C:\archive", @"\\.\UNC\server\work\root").Should().BeFalse();
     }
 
     [Fact]

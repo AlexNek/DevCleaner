@@ -176,7 +176,10 @@ public static class PathText
         return index <= 0 || index == leaf.Length - 1 ? string.Empty : leaf[index..];
     }
 
-    /// <summary>Volume root of a path (for example "C:\"), or an empty string when relative.</summary>
+    /// <summary>
+    /// Volume root of a path (for example "C:\"), or an empty string when relative or when the path sits in
+    /// a device namespace whose server and share cannot be named.
+    /// </summary>
     public static string GetVolumeRootText(string? path)
     {
         var normalized = Normalize(path);
@@ -188,6 +191,11 @@ public static class PathText
         if (normalized.StartsWith(@"\\", StringComparison.Ordinal))
         {
             var segments = SplitSegments(normalized[2..]);
+            if (segments.Length > 0 && segments[0] == ".")
+            {
+                return DeviceVolumeRoot(segments);
+            }
+
             return segments.Length >= 2 ? @"\\" + segments[0] + "\\" + segments[1] : @"\\" + string.Join('\\', segments);
         }
 
@@ -205,6 +213,24 @@ public static class PathText
         var chars = segment.Select(c => InvalidSegmentChars.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
         var result = new string(chars).Trim().TrimEnd('.');
         return result.Length == 0 || result is "." or ".." ? "_" : result;
+    }
+
+    /// <summary>
+    /// Volume root for a path in the DOS device namespace ("\\.\..."). "\\.\UNC\server\share\…" names the
+    /// real server and share two segments deeper, so those four segments are the root; a device path mapped
+    /// to a drive roots on that drive. An unrecognized device shape returns an empty string, which every
+    /// caller treats as "not comparable" and takes the safe (copy) path instead of a rename.
+    /// </summary>
+    private static string DeviceVolumeRoot(string[] segments)
+    {
+        if (segments.Length >= 4 && segments[1].Equals("UNC", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + segments[0] + "\\" + segments[1] + "\\" + segments[2] + "\\" + segments[3];
+        }
+
+        return segments.Length >= 2 && IsDriveQualified(segments[1])
+            ? @"\\" + segments[0] + "\\" + segments[1] + "\\"
+            : string.Empty;
     }
 
     private static string NormalizeUnc(string text)

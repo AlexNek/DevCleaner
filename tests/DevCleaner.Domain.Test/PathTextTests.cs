@@ -122,6 +122,10 @@ public sealed class PathTextTests
     [Theory]
     [InlineData(@"c:\test", "c:\\")]
     [InlineData(@"\\server\share\sub", @"\\server\share")]
+    [InlineData(@"\\.\UNC\server\share\sub", @"\\.\UNC\server\share")]
+    [InlineData(@"\\.\unc\server\share", @"\\.\unc\server\share")]
+    [InlineData(@"\\.\C:\test", @"\\.\C:\")]
+    [InlineData(@"\\.\PhysicalDrive0", "")]
     [InlineData("relative", "")]
     public void GetVolumeRootText_returns_volume_root_or_empty(string path, string expected)
     {
