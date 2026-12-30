@@ -6,10 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **Annotated screenshots** — numbered, callout-annotated screenshots of the main window, charts, history, investigation, cleanup confirmation, settings, templates, custom rules, profile editor and About dialog in the user manual and README.
-
 ### Fixed
 
 - **Installing an update during cleanup no longer interrupts it** — choosing **Update** while a cleanup run is active now closes the application through its normal safe shutdown, so the current item finishes and the run's recorded history is saved before the installer restarts the app.
@@ -61,6 +57,7 @@ First public release — a safe, local Windows cleaner for developer build artif
   - A silent check runs shortly after startup and offers a new version in a non-blocking banner instead of a modal dialog, downloading nothing until **Update** is chosen.
   - The installer is verified against the release's SHA-256 checksum, launched with `/passive /norestart /relaunch`, and DevCleaner relaunches after the update.
 - **Windows installer and documentation** — a WiX-based installer provides a setup wizard (`DevCleaner-Setup-<version>.exe`) with a license agreement, Start menu and optional desktop shortcuts, per-machine install with update/repair/uninstall maintenance, and silent switches, plus a standalone MSI (`DevCleaner-<version>.msi`) for managed deployment. DevCleaner ships self-contained (no .NET runtime required), and a MkDocs Material user manual is published to GitHub Pages at https://alexnek.github.io/DevCleaner/ and linked from the main window toolbar and the About dialog.
+- **Annotated screenshots** — numbered, callout-annotated screenshots of the main window, charts, history, investigation, cleanup confirmation, settings, templates, custom rules, profile editor and About dialog in the user manual and README.
 
 [Unreleased]: https://github.com/AlexNek/DevCleaner/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/AlexNek/DevCleaner/releases/tag/v1.0.0

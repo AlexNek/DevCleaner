@@ -1,7 +1,7 @@
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
+using DevCleaner.Installer.Services;
 using DevCleaner.Installer.ViewModels;
 using DevCleaner.Installer.Views;
 using WixToolset.BootstrapperApplicationApi;
@@ -9,25 +9,34 @@ using WixToolset.BootstrapperApplicationApi;
 namespace DevCleaner.Installer;
 
 /// <summary>
-/// Custom WPF bootstrapper application for DevCleaner installer.
-/// Inherits from BootstrapperApplication and overrides Run() to show
-/// the custom WPF window and interact with the Burn engine.
+/// Custom WPF bootstrapper application for the DevCleaner installer. It inherits from
+/// BootstrapperApplication and overrides Run() to show the wizard, owns both thread models (the STA
+/// wizard pump and the silent owner pump) and the engine exit codes, and forwards Burn's callbacks to
+/// the composed services through the inbound seam below.
 /// </summary>
-public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication
+public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication, IBurnEventSource
 {
     private Dispatcher? _dispatcher;
-    private InstallerViewModel? _viewModel;
     private IBootstrapperCommand? _command;
+    private bool _relaunchAfterInstall;
+
+    // The seam's events hide BootstrapperApplication's same-named ones on purpose: what leaves this
+    // type is a plain record, never a Burn event arg. Burn's own callbacks are reached through
+    // BurnEvents, which is typed as the base class.
+
+    public new event Action<DetectionResult>? DetectComplete;
+    public new event Action<RelatedBundleDetected>? DetectRelatedBundle;
+    public new event Action<RelatedMsiPackageDetected>? DetectRelatedMsiPackage;
+    public new event Action<PlanCompleted>? PlanComplete;
+    public new event Action<ApplyStarted>? ApplyBegin;
+    public new event Action<ApplyCompleted>? ApplyComplete;
+    public new event Action<ExecuteProgress>? ExecuteProgress;
+
+    private BootstrapperApplication BurnEvents => this;
 
     /// <summary>
     /// True when the installer was launched with /relaunch (used by the app's
     /// auto-update flow); the app is restarted after a successful install.
-    /// </summary>
-    private bool _relaunchAfterInstall;
-
-    /// <summary>
-    /// Called by the engine before <see cref="Run"/>; captures the command
-    /// (requested action and display level) and the engine reference.
     /// </summary>
     protected override void OnCreate(CreateEventArgs args)
     {
@@ -75,48 +84,13 @@ public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication
     /// </summary>
     private void RunWizard()
     {
-        var uiDone = new System.Threading.ManualResetEventSlim(false);
-
-        var uiThread = new System.Threading.Thread(() =>
+        var uiDone = new ManualResetEventSlim(false);
+        var uiThread = new Thread(() =>
         {
             try
             {
                 _dispatcher = Dispatcher.CurrentDispatcher;
-
-                // Create WPF Application to load theme resources
-                var app = new App();
-                app.InitializeComponent();
-
-                _viewModel = new InstallerViewModel(engine);
-
-                // Subscribe to engine events to forward to the view model on the UI thread
-                DetectComplete += (_, args) => _dispatcher.Invoke(() => _viewModel.OnDetectComplete(args));
-                DetectRelatedBundle += (_, args) => _dispatcher.Invoke(() => _viewModel.OnDetectRelatedBundle(args));
-                DetectRelatedMsiPackage += (_, args) => _dispatcher.Invoke(() => _viewModel.OnDetectRelatedMsiPackage(args));
-                PlanComplete += (_, args) => _dispatcher.Invoke(() => _viewModel.OnPlanComplete(args));
-                ApplyBegin += (_, args) => _dispatcher.Invoke(() => _viewModel.OnApplyBegin(args));
-                ApplyComplete += (_, args) => _dispatcher.Invoke(() => _viewModel.OnApplyComplete(args));
-                ExecuteProgress += (_, args) => _dispatcher.Invoke(() => _viewModel.OnExecuteProgress(args));
-
-                var window = new InstallerWindow { DataContext = _viewModel };
-
-                // MainWindow must be set manually (no Application.Run);
-                // its hwnd is passed to engine.Apply as the parent window.
-                app.MainWindow = window;
-
-                window.Closed += (_, _) =>
-                {
-                    engine.Quit(_viewModel.ExitCode);
-                    _dispatcher.InvokeShutdown();
-                };
-
-                window.Show();
-
-                // Kick off detection to determine installed state
-                engine.Detect();
-
-                // Run WPF message loop (blocks until shutdown)
-                Dispatcher.Run();
+                ShowWizard(_dispatcher);
             }
             finally
             {
@@ -127,33 +101,110 @@ public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication
             Name = "DevCleanerInstallerUI",
             IsBackground = false,
         };
-        uiThread.SetApartmentState(System.Threading.ApartmentState.STA);
+        uiThread.SetApartmentState(ApartmentState.STA);
         uiThread.Start();
         uiDone.Wait();
     }
 
+    /// <summary>Builds the wizard and its services on the UI thread, then runs the message loop.</summary>
+    private void ShowWizard(Dispatcher dispatcher)
+    {
+        // Create WPF Application to load theme resources
+        var app = new App();
+        app.InitializeComponent();
+
+        var viewModel = InstallerComposition.Create(engine, this, _relaunchAfterInstall).ViewModel!;
+        WireEngineEvents();
+
+        var window = new InstallerWindow { DataContext = viewModel };
+
+        // MainWindow must be set manually (no Application.Run);
+        // its hwnd is passed to engine.Apply as the parent window.
+        app.MainWindow = window;
+
+        window.Closed += (_, _) =>
+        {
+            engine.Quit(viewModel.ExitCode);
+            dispatcher.InvokeShutdown();
+        };
+
+        // The view model never reaches a window: it asks for the close, this owns it.
+        viewModel.CloseRequested += () => app.MainWindow?.Close();
+
+        window.Show();
+
+        // Kick off detection to determine installed state
+        engine.Detect();
+
+        // Run WPF message loop (blocks until shutdown)
+        Dispatcher.Run();
+    }
+
     /// <summary>
-    /// Headless flow for passive/quiet/silent command lines. Detects, plans
-    /// the requested action (install by default) and applies, then quits with
-    /// the engine result. No wizard is shown, but an invisible owner window is
-    /// created because engine.Apply rejects a NULL parent hwnd even in quiet
+    /// Subscribes Burn's callbacks and hands them to the seam as plain records. Delivery keeps the
+    /// thread each path has always used: the wizard's hop onto its dispatcher, the silent path's
+    /// run on Burn's own callback thread (where no dispatcher exists to hop to).
+    /// </summary>
+    private void WireEngineEvents()
+    {
+        BurnEvents.DetectComplete += (_, args) => Push(() => DetectComplete?.Invoke(new DetectionResult(args.Status)));
+        BurnEvents.DetectRelatedBundle += (_, args) => Push(() => DetectRelatedBundle?.Invoke(
+            new RelatedBundleDetected(args.ProductCode, args.Version?.ToString())));
+        BurnEvents.DetectRelatedMsiPackage += (_, args) => Push(() => DetectRelatedMsiPackage?.Invoke(
+            new RelatedMsiPackageDetected(args.ProductCode)));
+        BurnEvents.PlanComplete += (_, args) => Push(() => PlanComplete?.Invoke(new PlanCompleted(args.Status)));
+        BurnEvents.ApplyBegin += (_, _) => Push(() => ApplyBegin?.Invoke(new ApplyStarted()));
+        BurnEvents.ApplyComplete += (_, args) => Push(() => ApplyComplete?.Invoke(new ApplyCompleted(args.Status)));
+        BurnEvents.ExecuteProgress += (_, args) => Push(() => ExecuteProgress?.Invoke(new ExecuteProgress(args.OverallPercentage)));
+    }
+
+    /// <summary>Runs a callback on the wizard's dispatcher when there is one, inline when there is none.</summary>
+    private void Push(Action callback)
+    {
+        if (_dispatcher is null)
+            callback();
+        else
+            _dispatcher.Invoke(callback);
+    }
+
+    /// <summary>
+    /// Headless flow for passive/quiet/silent command lines. Detects, plans the requested action
+    /// (install by default) and applies, then quits with the engine result. No wizard is shown, but an
+    /// invisible owner window is created because engine.Apply rejects a NULL parent hwnd even in quiet
     /// mode.
     /// </summary>
     private void RunSilent(LaunchAction requestedAction)
     {
-        var action = requestedAction;
-        if (action == LaunchAction.Unknown || action == LaunchAction.Help)
-            action = LaunchAction.Install;
+        var pump = StartSilentPump();
 
-        var plannedAction = action;
+        // No view model on this path: nothing shows a wizard, and a view model answering
+        // PlanComplete would apply the engine a second time.
+        var flow = InstallerComposition.Create(engine, this, _relaunchAfterInstall, withViewModel: false).SilentFlow;
+        flow.Completed += status =>
+        {
+            pump.Dispatcher.InvokeShutdown();
+            engine.Quit(status);
+        };
 
-        // Invisible owner window on a dedicated STA thread: WPF windows need
-        // STA, and Burn hosts Run() on an MTA thread.
+        WireEngineEvents();
+        flow.Start(pump.Handle, ToInstallerAction(requestedAction));
+        pump.Thread.Join(); // Block Run() until the silent pump finishes.
+    }
+
+    /// <summary>One silent run: its message pump, the dispatcher to shut it down with, and the owner hwnd.</summary>
+    private sealed record SilentPump(Dispatcher Dispatcher, IntPtr Handle, Thread Thread);
+
+    /// <summary>
+    /// Invisible owner window on a dedicated STA thread: WPF windows need STA, and Burn hosts Run() on
+    /// an MTA thread. Its hwnd is the parent engine.Apply needs, even for a quiet run.
+    /// </summary>
+    private SilentPump StartSilentPump()
+    {
         Dispatcher? silentDispatcher = null;
-        var hwnd = System.IntPtr.Zero;
-        var ready = new System.Threading.ManualResetEventSlim(false);
+        var hwnd = IntPtr.Zero;
+        var ready = new ManualResetEventSlim(false);
 
-        var staThread = new System.Threading.Thread(() =>
+        var staThread = new Thread(() =>
         {
             silentDispatcher = Dispatcher.CurrentDispatcher;
 
@@ -168,7 +219,7 @@ public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication
             owner.Show();
             owner.Hide(); // stays invisible, but the hwnd remains valid
 
-            hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+            hwnd = new WindowInteropHelper(owner).Handle;
             ready.Set();
 
             Dispatcher.Run();
@@ -178,125 +229,27 @@ public sealed class DevCleanerBootstrapperApplication : BootstrapperApplication
             Name = "DevCleanerInstallerSilent",
             IsBackground = false
         };
-        staThread.SetApartmentState(System.Threading.ApartmentState.STA);
+        staThread.SetApartmentState(ApartmentState.STA);
         staThread.Start();
         ready.Wait();
 
-        DetectComplete += (_, args) =>
-        {
-            if (args.Status < 0)
-            {
-                silentDispatcher?.InvokeShutdown();
-                engine.Quit(args.Status);
-                return;
-            }
-
-            engine.Plan(plannedAction);
-        };
-
-        PlanComplete += (_, args) =>
-        {
-            if (args.Status >= 0)
-                engine.Apply(hwnd);
-            else
-            {
-                silentDispatcher?.InvokeShutdown();
-                engine.Quit(args.Status);
-            }
-        };
-
-        ApplyComplete += (_, args) =>
-        {
-            LogOperatorLine($"ApplyComplete status={args.Status} relaunch={_relaunchAfterInstall}");
-
-            if (args.Status >= 0 && _relaunchAfterInstall)
-                RelaunchApplication();
-
-            silentDispatcher?.InvokeShutdown();
-            engine.Quit(args.Status);
-        };
-
-        engine.Detect();
-
-        // Block Run() until the silent pump finishes.
-        staThread.Join();
+        return new SilentPump(silentDispatcher!, hwnd, staThread);
     }
 
     /// <summary>
-    /// Reads a bundle variable as text, expanding the reference rather than the
-    /// value: a formatted variable's own default is resolved when the reference
-    /// is expanded, while the plain string a registry search wrote is handed
-    /// back untouched - which is what keeps brackets in a folder name
-    /// ("D:\Apps\DevCleaner [Tools]") literal instead of reading them as variable
-    /// references. Null for an absent or empty value.
+    /// Maps the command line's Burn action onto the installer's own vocabulary. Unknown and Help
+    /// install, exactly as this type planned them before the seam existed.
     /// </summary>
-    private string? ReadVariable(string name)
+    private static InstallerAction ToInstallerAction(LaunchAction action) => action switch
     {
-        try
-        {
-            var value = engine.FormatString($"[{name}]");
-            return string.IsNullOrWhiteSpace(value) ? null : value;
-        }
-        catch
-        {
-            // Variable not defined.
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Appends one line to %TEMP%\devcleaner-relaunch.log, the operator channel of
-    /// the update flow that drives this Setup exe. Diagnostic only.
-    /// </summary>
-    private static void LogOperatorLine(string line)
-    {
-        try
-        {
-            File.AppendAllText(
-                Path.Combine(Path.GetTempPath(), "devcleaner-relaunch.log"),
-                $"{DateTime.Now:O} {line}\n");
-        }
-        catch
-        {
-            // Diagnostic only.
-        }
-    }
-
-    /// <summary>
-    /// Restarts the installed application after a successful silent update.
-    /// Launched via cmd start so the app is fully detached from the
-    /// bootstrapper's process/job objects and survives engine.Quit().
-    /// Best-effort: failures never affect the installer exit code.
-    /// </summary>
-    private void RelaunchApplication()
-    {
-        try
-        {
-            var folder = ReadVariable("InstallFolder") ?? string.Empty;
-
-            var exePath = folder.Length == 0
-                              ? ""
-                              : Path.Combine(folder.TrimEnd('\\'), "DevCleaner.exe");
-            LogOperatorLine($"relaunch: folder='{folder}' exe='{exePath}' exists={File.Exists(exePath)}");
-
-            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
-                return;
-
-            var dir = Path.GetDirectoryName(exePath);
-            var psi = new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/c start \"\" \"{exePath}\"",
-                WorkingDirectory = dir,
-                UseShellExecute = true,
-                CreateNoWindow = true
-            };
-            Process.Start(psi);
-            LogOperatorLine("relaunch started via cmd.");
-        }
-        catch (Exception ex)
-        {
-            LogOperatorLine($"relaunch ERROR: {ex}");
-        }
-    }
+        LaunchAction.Repair => InstallerAction.Repair,
+        LaunchAction.Uninstall => InstallerAction.Uninstall,
+        LaunchAction.Modify => InstallerAction.Modify,
+        LaunchAction.Layout => InstallerAction.Layout,
+        LaunchAction.Cache => InstallerAction.Cache,
+        LaunchAction.UnsafeUninstall => InstallerAction.UnsafeUninstall,
+        LaunchAction.UpdateReplace => InstallerAction.UpdateReplace,
+        LaunchAction.UpdateReplaceEmbedded => InstallerAction.UpdateReplaceEmbedded,
+        _ => InstallerAction.Install,
+    };
 }
