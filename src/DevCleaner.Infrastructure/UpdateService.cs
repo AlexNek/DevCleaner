@@ -107,9 +107,12 @@ public sealed class UpdateService : IUpdateService
             return;
         }
 
+        // Read outside the guard, as at baseline: an argument to the start call, not guarded work.
+        var installedVersion = UpdateFeedParser.GetInstalledVersion();
+
         try
         {
-            _gateway.Start(_updateUrl, reportErrors, UpdateFeedParser.GetInstalledVersion());
+            _gateway.Start(_updateUrl, reportErrors, installedVersion);
         }
         catch (Exception ex)
         {
@@ -281,6 +284,12 @@ public sealed class UpdateService : IUpdateService
             // runs, so no later check can clear or replace it.
             _parsedFeed = parsed;
             args.UpdateInfo = parsed.Info;
+
+            _logger.LogInformation(
+                "Update info parsed ({FeedFormat}): version={Version}, url={Url}",
+                parsed.FeedFormat,
+                parsed.Info.CurrentVersion,
+                parsed.Info.DownloadURL);
         }
         catch (Exception ex)
         {

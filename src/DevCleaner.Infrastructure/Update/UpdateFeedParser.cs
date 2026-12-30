@@ -97,12 +97,7 @@ internal sealed class UpdateFeedParser
                        };
 
         // An XML feed states no checksum; the sibling `.sha256` file is used instead.
-        _logger.LogInformation(
-            "Update info parsed (XML): version={Version}, url={Url}",
-            version,
-            downloadUrl);
-
-        return new ParsedFeed(info, null);
+        return new ParsedFeed(info, null, "XML");
     }
 
     /// <summary>
@@ -136,14 +131,9 @@ internal sealed class UpdateFeedParser
                            ChangelogURL = changelogUrl
                        };
 
-        _logger.LogInformation(
-            "Update info parsed (JSON): version={Version}, url={Url}",
-            version,
-            installer.Url);
-
         // The digest travels with the update it belongs to, so no later check can clear or
         // replace it.
-        return new ParsedFeed(info, installer.Sha256);
+        return new ParsedFeed(info, installer.Sha256, "JSON");
     }
 
     /// <summary>
