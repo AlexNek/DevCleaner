@@ -130,7 +130,7 @@ public sealed class ArchiveServiceTests
 
     private static ArchiveService CreateService()
     {
-        return new ArchiveService(NullLogger<ArchiveService>.Instance);
+        return new ArchiveService(NullLogger<ArchiveService>.Instance, new SystemEnvironment());
     }
 }
 

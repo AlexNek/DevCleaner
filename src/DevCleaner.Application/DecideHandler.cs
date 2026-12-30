@@ -59,31 +59,17 @@ public sealed class DecideHandler
 
         foreach (var finding in findings)
         {
-            var validation = Validate(finding, decision, profile);
-            if (!validation.IsAllowed)
+            var (applied, denial, excluded) = ApplyOne(finding, decision, profile);
+            updated.Add(applied);
+            if (denial is not null)
             {
-                updated.Add(finding);
-                denied.Add($"{finding.Path}: {validation.Reason}");
-                continue;
+                denied.Add(denial);
             }
 
-            if (IsBulkDeletionOfKeepMarked(finding, decision))
-            {
-                updated.Add(finding);
-                denied.Add($"{finding.Path}: {KeepBulkDeletionReason}");
-                continue;
-            }
-
-            if (decision == CleanupDecision.Exclude)
+            if (excluded)
             {
                 exclusions.Add(finding.Path);
-                updated.Add(finding with { Decision = decision, Status = FindingStatus.Excluded });
-                continue;
             }
-
-            updated.Add(decision == CleanupDecision.Keep
-                ? finding with { Decision = decision, Status = finding.Status == FindingStatus.Excluded ? FindingStatus.Discovered : finding.Status }
-                : finding with { Decision = decision });
         }
 
         var updatedProfile = profile;
@@ -99,6 +85,34 @@ public sealed class DecideHandler
             Profile = updatedProfile,
             Denied = denied,
         };
+    }
+
+    /// <summary>
+    /// Decides one finding of a bulk apply: a denied finding keeps its previous decision and reports why;
+    /// an excluded finding also feeds the profile's exclusion list.
+    /// </summary>
+    private (Finding Applied, string? Denial, bool Excluded) ApplyOne(Finding finding, CleanupDecision decision, Profile profile)
+    {
+        var validation = Validate(finding, decision, profile);
+        if (!validation.IsAllowed)
+        {
+            return (finding, $"{finding.Path}: {validation.Reason}", false);
+        }
+
+        if (IsBulkDeletionOfKeepMarked(finding, decision))
+        {
+            return (finding, $"{finding.Path}: {KeepBulkDeletionReason}", false);
+        }
+
+        if (decision == CleanupDecision.Exclude)
+        {
+            return (finding with { Decision = decision, Status = FindingStatus.Excluded }, null, true);
+        }
+
+        var applied = decision == CleanupDecision.Keep
+            ? finding with { Decision = decision, Status = finding.Status == FindingStatus.Excluded ? FindingStatus.Discovered : finding.Status }
+            : finding with { Decision = decision };
+        return (applied, null, false);
     }
 
     /// <summary>Selects every eligible finding for its suggested decision; warnings stay untouched.</summary>

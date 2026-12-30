@@ -149,7 +149,7 @@ public sealed class InvestigateHandler
             OutputEvidenceVerdict.Output when evidence.GeneratedFileCount == 0 && evidence.DeclaredByConfig is not null =>
                 $"Build output folder: declared by project build configuration '{evidence.DeclaredByConfig}'.",
             OutputEvidenceVerdict.Output =>
-                $"Build output found: {DescribeCount(evidence.GeneratedFileCount, "generated file")}, for example '{evidence.GeneratedSample}'.",
+                $"Build output found: {CountText.DescribeCount(evidence.GeneratedFileCount, "generated file")}, for example '{evidence.GeneratedSample}'.",
             OutputEvidenceVerdict.AuthoredOnly =>
                 "Hand-written files only: no generated build output was found.",
             _ => string.Empty,
@@ -180,10 +180,5 @@ public sealed class InvestigateHandler
         }
 
         return checks.Count == 0 ? string.Empty : $"Verified: {string.Join(" · ", checks)}.";
-    }
-
-    private static string DescribeCount(int count, string singular)
-    {
-        return count == 1 ? $"1 {singular}" : $"{count} {singular}s";
     }
 }

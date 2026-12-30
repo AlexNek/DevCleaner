@@ -84,42 +84,53 @@ public sealed class JsonHistoryStore : IHistoryStore
                 return null;
             }
 
-            var entries = new List<HistoryEntry>();
-            foreach (var line in lines.Skip(1))
-            {
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var entry = JsonSerializer.Deserialize<HistoryEntry>(line, JsonFileHelper.ReadOptions);
-                    if (entry is not null)
-                    {
-                        entries.Add(entry);
-                    }
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex, "Skipping malformed history entry in {FilePath}", path);
-                }
-            }
-
-            return new CleanupRunRecord
-            {
-                Id = header.Id,
-                StartedUtc = header.StartedUtc,
-                CompletedUtc = header.CompletedUtc,
-                ProfileName = header.ProfileName,
-                Entries = entries,
-            };
+            return ToRecord(header, ReadEntries(lines, path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             _logger.LogWarning(ex, "Could not read history run {RunId}", runId);
             return null;
         }
+    }
+
+    /// <summary>Reads every entry line after the header, skipping blank lines and malformed JSON.</summary>
+    private List<HistoryEntry> ReadEntries(string[] lines, string path)
+    {
+        var entries = new List<HistoryEntry>();
+        foreach (var line in lines.Skip(1))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            try
+            {
+                var entry = JsonSerializer.Deserialize<HistoryEntry>(line, JsonFileHelper.ReadOptions);
+                if (entry is not null)
+                {
+                    entries.Add(entry);
+                }
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Skipping malformed history entry in {FilePath}", path);
+            }
+        }
+
+        return entries;
+    }
+
+    private static CleanupRunRecord ToRecord(HistoryRunHeader header, List<HistoryEntry> entries)
+    {
+        return new CleanupRunRecord
+        {
+            Id = header.Id,
+            StartedUtc = header.StartedUtc,
+            CompletedUtc = header.CompletedUtc,
+            ProfileName = header.ProfileName,
+            Entries = entries,
+        };
     }
 
     public void DeleteRun(string runId)
