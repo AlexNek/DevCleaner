@@ -80,6 +80,27 @@ public sealed class InstallerViewModelTests
     }
 
     [Fact]
+    public void An_install_recorded_at_a_drive_root_keeps_that_folder_absolute_for_the_whole_pass()
+    {
+        // Trimming "D:\" to "D:" left a value Windows reads as the current directory on D:, which
+        // every later folder read, the MSI property and the leftover delete would then act on.
+        _gateway.Read["InstallFolder"] = @"D:\";
+        _gateway.Numerics["WixBundleInstalled"] = 1;
+        _location.Present.Add(@"D:\DevCleaner.exe");
+
+        _gateway.Raise(new DetectionResult(0));
+
+        _vm.IsAppPresent.Should().BeTrue();
+        _maintenance.ExeVersionReads.Should().Equal(@"D:\DevCleaner.exe");
+        _vm.InstallFolder.Should().Be(@"D:\");
+
+        _vm.CurrentState = State.Finish;
+        _vm.NavigateNextCommand.Execute(null);
+
+        _launcher.Launched.Should().Equal(@"D:\DevCleaner.exe");
+    }
+
+    [Fact]
     public void A_recorded_folder_that_no_longer_exists_is_replaced_and_published()
     {
         _gateway.Read["InstallFolder"] = @"C:\Fake\Gone";

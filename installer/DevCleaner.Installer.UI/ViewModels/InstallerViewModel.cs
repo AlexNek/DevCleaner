@@ -165,7 +165,7 @@ public sealed partial class InstallerViewModel : ObservableObject
 
         // The bundle resolves InstallFolder during detection (recorded folder, else Program Files); use it.
         var resolved = _gateway.ReadVariable("InstallFolder");
-        var folder = resolved is null ? InstallFolder : resolved.TrimEnd('\\');
+        var folder = resolved is null ? InstallFolder : _location.NormalizeFolder(resolved);
         var appPresent = _location.IsApplicationPresent(folder);
         var installed = (_gateway.GetVariableNumeric("WixBundleInstalled") ?? 0) != 0;
         var exeVersion = appPresent ? _maintenance.ReadExeVersion(_location.ApplicationExePath(folder)) : null;
@@ -262,14 +262,27 @@ public sealed partial class InstallerViewModel : ObservableObject
 
     private InstallerState StartInstall()
     {
+        // The folder is absolute before it reaches the engine, so the page, the prompts and the
+        // MSI property all agree on one value.
+        var folder = _location.NormalizeFolder(InstallFolder);
+        InstallFolder = folder;
+
+        // A whole drive or share is refused: the product would sit beside everything else on the
+        // volume, and the leftover cleanup after an uninstall would aim at the volume itself.
+        if (_location.IsRootFolder(folder))
+        {
+            _dialogs.NotifyInstallFolderIsRoot(folder);
+            return InstallerState.Directory;
+        }
+
         // Warn when the chosen folder already contains files, so the user can pick another location.
-        var occupied = _location.FolderExistsAndNonEmpty(InstallFolder);
-        var answer = occupied ? _dialogs.ConfirmOverwriteInstallFolder(InstallFolder) : InstallerPromptChoice.None;
+        var occupied = _location.FolderExistsAndNonEmpty(folder);
+        var answer = occupied ? _dialogs.ConfirmOverwriteInstallFolder(folder) : InstallerPromptChoice.None;
         var next = _flow.StartInstall(occupied, answer);
         if (next == InstallerState.Directory)
             return next;
 
-        _gateway.SetVariableString("InstallFolder", InstallFolder);
+        _gateway.SetVariableString("InstallFolder", folder);
         _gateway.SetVariableNumeric("InstallDesktopShortcut", CreateDesktopShortcut ? 1 : 0);
         _gateway.SetVariableNumeric("LaunchAfterInstall", LaunchAfterInstall ? 1 : 0);
         PlanAction(InstallerAction.Install);

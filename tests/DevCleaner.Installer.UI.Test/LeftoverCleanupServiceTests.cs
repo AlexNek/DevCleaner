@@ -81,4 +81,17 @@ public sealed class LeftoverCleanupServiceTests
         var failed = outcome.Should().BeOfType<LeftoverCleanupOutcome.Failed>().Subject;
         failed.Message.Should().NotBeNullOrEmpty();
     }
+
+    [Fact]
+    public void DeleteLeftovers_answers_for_a_bare_drive_instead_of_the_folder_it_names()
+    {
+        // "C:" alone is the current folder on that drive, and that folder really exists during a
+        // test run - so the value must be resolved to the volume root, where the delete is refused.
+        var root = Path.GetPathRoot(Path.GetTempPath())!;
+
+        var outcome = Service().DeleteLeftovers(root[..^1], approved: true);
+
+        outcome.Should().BeOfType<LeftoverCleanupOutcome.Failed>();
+        Directory.Exists(root).Should().BeTrue();
+    }
 }

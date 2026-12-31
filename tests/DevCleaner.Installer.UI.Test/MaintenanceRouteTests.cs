@@ -139,6 +139,24 @@ public sealed class MaintenanceRouteTests
     }
 
     [Fact]
+    public async Task A_drive_root_install_offers_and_deletes_the_root_not_a_relative_name()
+    {
+        // "D:" is the current directory on D:, so deleting it would take an unrelated tree with it.
+        const string root = @"D:\";
+        _gateway.Read["InstallFolder"] = root;
+        _gateway.Numerics["WixBundleInstalled"] = 1;
+        _location.Present.Add(root + "DevCleaner.exe");
+        _gateway.Raise(new DetectionResult(0));
+        _cleanup.NeedsCleanupAnswer = true;
+
+        await _vm.UninstallCommand.ExecuteAsync(null);
+        _gateway.Raise(new ApplyCompleted(0));
+
+        _dialogs.Shown.Should().Contain($"ConfirmDeleteLeftovers:{root}");
+        _cleanup.Deletes.Should().Equal((root, true));
+    }
+
+    [Fact]
     public void Update_plans_an_install_pass_so_burn_replaces_the_msi()
     {
         DetectRegisteredBundle();

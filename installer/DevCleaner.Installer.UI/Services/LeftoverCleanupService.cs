@@ -21,7 +21,9 @@ public sealed class LeftoverCleanupService : ILeftoverCleanupService
 
         try
         {
-            Directory.Delete(installFolder, recursive: true);
+            // A recursive delete must never run on a value Windows reads as a drive's current
+            // directory, so the folder is resolved through the location rule first.
+            Directory.Delete(_location.NormalizeFolder(installFolder), recursive: true);
             return new LeftoverCleanupOutcome.Deleted();
         }
         catch (Exception ex)

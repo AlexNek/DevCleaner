@@ -12,6 +12,8 @@ Download the latest release from [GitHub Releases](https://github.com/AlexNek/De
 
 Run the setup wizard and follow the prompts. The wizard shows the license agreement before installing. Admin rights are required — DevCleaner installs for all users to `C:\Program Files\DevCleaner` and appears in **Settings → Apps** with its own icon.
 
+On the *Choose Install Location* page you may pick any folder, but not the root of a drive or of a network share (`D:\`, `\\server\share`) — the wizard refuses it and asks for a folder inside, such as `D:\DevCleaner`. Installing at a root would place DevCleaner's files beside everything else on the volume and make the cleanup after an uninstall aim at the whole volume.
+
 !!! warning "Windows SmartScreen Warning"
     On first run of either installer — the setup wizard or the standalone MSI — you may see a **"Windows protected your PC"** dialog from Microsoft Defender SmartScreen.
 

@@ -3,7 +3,7 @@ namespace DevCleaner.Installer.Services;
 /// <summary>
 /// Every prompt and picker the wizard shows. Each call fixes its own button set and icon,
 /// so no WPF <c>MessageBox*</c> or folder-picker type reaches a view model, and each call
-/// keeps today's owner: the six owner-modal prompts stay owner-modal, the three owner-less
+/// keeps today's owner: the seven owner-modal prompts stay owner-modal, the three owner-less
 /// ones stay owner-less.
 /// </summary>
 public interface IInstallerDialogs
@@ -25,6 +25,9 @@ public interface IInstallerDialogs
 
     /// <summary>Reports that a leftover folder could not be deleted — OK, owner-modal.</summary>
     void NotifyDeleteFailed(string installFolder, string message);
+
+    /// <summary>Reports that the chosen folder is a whole drive or share, so the install is refused — OK, owner-modal.</summary>
+    void NotifyInstallFolderIsRoot(string installFolder);
 
     /// <summary>Reports that a leftover registration could not be located — OK, owner-modal.</summary>
     void NotifyRelatedBundleNotFound();

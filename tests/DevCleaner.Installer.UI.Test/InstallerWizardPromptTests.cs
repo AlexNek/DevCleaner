@@ -42,6 +42,50 @@ public sealed class InstallerWizardPromptTests
         _vm.CurrentState.Should().Be(State.Progress);
     }
 
+    [Fact]
+    public void A_drive_root_is_refused_before_anything_is_planned()
+    {
+        const string root = @"D:\";
+        _vm.CurrentState = State.Directory;
+        _vm.InstallFolder = root;
+        _location.Existing.Add(root);
+        _location.NonEmpty.Add(root); // an occupied root still gets the refusal, not the overwrite prompt
+
+        _vm.NavigateNextCommand.Execute(null);
+
+        _dialogs.Shown.Should().Equal($"NotifyInstallFolderIsRoot:{root}");
+        _gateway.Planned.Should().BeEmpty();
+        _gateway.SetStrings.Should().NotContainKey("InstallFolder");
+        _vm.CurrentState.Should().Be(State.Directory);
+    }
+
+    [Fact]
+    public void A_bare_drive_becomes_the_root_and_is_refused_too()
+    {
+        const string root = @"D:\";
+        _vm.CurrentState = State.Directory;
+        _vm.InstallFolder = "D:";
+
+        _vm.NavigateNextCommand.Execute(null);
+
+        _vm.InstallFolder.Should().Be(root);
+        _dialogs.Shown.Should().Equal($"NotifyInstallFolderIsRoot:{root}");
+        _gateway.Planned.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_folder_inside_the_drive_is_still_accepted_and_forwarded()
+    {
+        _vm.CurrentState = State.Directory;
+        _vm.InstallFolder = @"D:\DevCleaner\";
+
+        _vm.NavigateNextCommand.Execute(null);
+
+        _vm.InstallFolder.Should().Be(@"D:\DevCleaner");
+        _gateway.SetStrings["InstallFolder"].Should().Be(@"D:\DevCleaner");
+        _gateway.Planned.Should().Equal(InstallerAction.Install);
+    }
+
     [Theory]
     [InlineData(InstallerPromptChoice.Yes, State.Progress, 1)]
     [InlineData(InstallerPromptChoice.No, State.Directory, 0)]

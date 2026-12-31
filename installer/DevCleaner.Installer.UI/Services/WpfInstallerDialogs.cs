@@ -71,6 +71,16 @@ public sealed class WpfInstallerDialogs : IInstallerDialogs
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
 
+    public void NotifyInstallFolderIsRoot(string installFolder) =>
+        MessageBox.Show(
+            Application.Current?.MainWindow,
+            "DevCleaner cannot be installed in the root of a drive or share:\n\n" +
+            $"{installFolder}\n\n" +
+            "Choose a folder inside it instead, such as a new folder named DevCleaner.",
+            Caption,
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+
     public void NotifyRelatedBundleNotFound() =>
         MessageBox.Show(
             Application.Current?.MainWindow,

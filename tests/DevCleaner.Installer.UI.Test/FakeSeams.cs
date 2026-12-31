@@ -4,7 +4,7 @@ namespace DevCleaner.Installer.UI.Test;
 
 /// <summary>
 /// Prompt double: answers are set per prompt, and every prompt records the path or message it
-/// was shown, so a test can tell which of the ten prompts the code reached and in what order.
+/// was shown, so a test can tell which of the eleven prompts the code reached and in what order.
 /// </summary>
 public sealed class FakeDialogs : IInstallerDialogs
 {
@@ -50,6 +50,9 @@ public sealed class FakeDialogs : IInstallerDialogs
     }
 
     public void NotifyRelatedBundleNotFound() => Shown.Add("NotifyRelatedBundleNotFound");
+
+    public void NotifyInstallFolderIsRoot(string installFolder) =>
+        Shown.Add($"NotifyInstallFolderIsRoot:{installFolder}");
 
     public void NotifyUninstallerStartFailed(string message)
     {
@@ -165,6 +168,8 @@ public sealed class FakeLauncher : ISystemLauncher
 /// <summary>Location double: presence/existence come from sets a test fills with obviously-fake paths.</summary>
 public sealed class FakeLocation : IInstallLocationService
 {
+    private static readonly InstallLocationService Paths = new();
+
     public string DefaultFolder { get; set; } = @"C:\Fake\DevCleaner";
     public HashSet<string> Present { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Existing { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -173,12 +178,16 @@ public sealed class FakeLocation : IInstallLocationService
 
     public string GetDefaultInstallFolder() => DefaultFolder;
 
-    public string ApplicationExePath(string folder) =>
-        string.IsNullOrEmpty(folder) ? string.Empty : folder.TrimEnd('\\') + @"\DevCleaner.exe";
+    // Pure string work, so the double delegates to the real service instead of restating its rules.
+    public string NormalizeFolder(string folder) => Paths.NormalizeFolder(folder);
+
+    public string ApplicationExePath(string folder) => Paths.ApplicationExePath(folder);
 
     public bool IsApplicationPresent(string folder) => Present.Contains(ApplicationExePath(folder));
 
     public bool FolderExists(string folder) => Existing.Contains(folder);
+
+    public bool IsRootFolder(string folder) => Paths.IsRootFolder(folder);
 
     public bool FolderExistsAndNonEmpty(string folder)
     {

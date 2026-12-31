@@ -24,9 +24,28 @@ public sealed class InstallLocationServiceTests
     [InlineData(@"C:\Fake\DevCleaner", @"C:\Fake\DevCleaner\DevCleaner.exe")]
     [InlineData(@"C:\Fake\DevCleaner\", @"C:\Fake\DevCleaner\DevCleaner.exe")]
     [InlineData(@"C:\Fake\DevCleaner\Tools", @"C:\Fake\DevCleaner\Tools\DevCleaner.exe")]
+    [InlineData(@"C:\Fake\DevCleaner\\\\", @"C:\Fake\DevCleaner\DevCleaner.exe")]
+    [InlineData(@"D:\", @"D:\DevCleaner.exe")]
+    [InlineData("D:", @"D:\DevCleaner.exe")]
+    [InlineData(@"D:\Apps\DevCleaner\", @"D:\Apps\DevCleaner\DevCleaner.exe")]
     public void ApplicationExePath_derives_the_entry_point_once(string folder, string expected)
     {
         _service.ApplicationExePath(folder).Should().Be(expected);
+        // A value that is not rooted is read against the current directory of its drive.
+        Path.IsPathRooted(_service.ApplicationExePath(folder)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(@"C:\Fake\DevCleaner\", @"C:\Fake\DevCleaner")]   // the recorded folder loses its separator
+    [InlineData(@"C:\Fake\DevCleaner", @"C:\Fake\DevCleaner")]    // already trimmed: unchanged
+    [InlineData(@"D:\", @"D:\")]                                  // a drive root keeps its separator
+    [InlineData("D:", @"D:\")]
+    [InlineData(@"\\server\share\", @"\\server\share")]           // a share root is still a folder
+    [InlineData("", "")]
+    [InlineData("\\", "\\")]                                      // separators only: never a relative name
+    public void NormalizeFolder_never_leaves_a_path_relative_to_a_drive(string folder, string expected)
+    {
+        _service.NormalizeFolder(folder).Should().Be(expected);
     }
 
     [Fact]
@@ -49,6 +68,22 @@ public sealed class InstallLocationServiceTests
 
         _service.IsApplicationPresent(temp.Path).Should().BeTrue();
         _service.IsApplicationPresent(temp.Path + "\\").Should().BeTrue();
+        _service.IsApplicationPresent(temp.Path + "\\\\").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(@"D:\", true)]
+    [InlineData("D:", true)]                                  // the same drive, written without its root
+    [InlineData(@"D:\\", true)]
+    [InlineData("\\", true)]                                   // root of the current drive
+    [InlineData(@"\\server\share", true)]                     // a share root is a whole volume too
+    [InlineData(@"C:\Fake\DevCleaner", false)]
+    [InlineData(@"C:\Fake\DevCleaner\", false)]
+    [InlineData(@"\\server\share\DevCleaner", false)]
+    [InlineData("", false)]                                    // unset: the MSI keeps its compiled default
+    public void IsRootFolder_answers_for_a_whole_volume_or_share(string folder, bool expected)
+    {
+        _service.IsRootFolder(folder).Should().Be(expected);
     }
 
     [Fact]
