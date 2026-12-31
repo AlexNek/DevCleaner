@@ -10,5 +10,6 @@
     <Project Path="tests/DevCleaner.Application.Test/DevCleaner.Application.Test.csproj" />
     <Project Path="tests/DevCleaner.Infrastructure.Test/DevCleaner.Infrastructure.Test.csproj" />
     <Project Path="tests/DevCleaner.UI.Test/DevCleaner.UI.Test.csproj" />
+    <Project Path="tests/DevCleaner.Installer.UI.Test/DevCleaner.Installer.UI.Test.csproj" />
   </Folder>
 </Solution>

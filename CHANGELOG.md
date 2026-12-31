@@ -6,15 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- **Annotated screenshots** — numbered, callout-annotated screenshots of the main window, charts, history, investigation, cleanup confirmation, settings, templates, custom rules, profile editor and About dialog in the user manual and README.
+- **Installer unchanged on screen, internals rebuilt under automated tests** — the setup wizard, the update/repair/uninstall maintenance flow and the silent install path were restructured so installer behaviour is covered by tests that run without a real install. The screens, texts, choices, prompts and install, repair and uninstall behaviour are the same as before.
+- **Application internals split into single-purpose services, behaviour unchanged** — the update-check, scan, file-enumeration, cleanup and archive code was decomposed into collaborators that each do one job, and the duplicated same-volume, archive-path and count-wording rules were collapsed to a single definition each. Scanning, cleanup, history, archiving and the update check look and work exactly as before.
 
 ### Fixed
 
 - **Installing an update during cleanup no longer interrupts it** — choosing **Update** while a cleanup run is active now closes the application through its normal safe shutdown, so the current item finishes and the run's recorded history is saved before the installer restarts the app.
 - **Update checks now work out of the box** — the shipped app points at the GitHub Releases feed, so the startup check and the About dialog no longer report that no update feed URL is configured; the feed address can still be overridden with the `Update__Url` environment variable.
 - **Faster, more responsive cleanup of large folders** — each item's pre-cleanup safety check no longer classifies folder contents it does not use, and recycling now goes through the modern Windows shell file operation instead of the legacy delete path, reducing cleanup time and CPU use. While an item is being processed the status line shows its path and, during recycling, the running item counts.
+- **Setup no longer installs into a drive or share root** — a location such as `D:\` or `\\server\share` is now refused on the folder page with an explanation, because the application's files would sit beside everything else on the volume and the leftover-folder cleanup after an uninstall would aim at the whole volume. A drive written without its root separator (`D:`) is completed to `D:\` wherever the folder is used, so no folder listing, warning or delete ever addresses *the current folder on that drive* instead.
 
 ## [1.0.0] - 2026-12-28
 
@@ -61,6 +63,7 @@ First public release — a safe, local Windows cleaner for developer build artif
   - A silent check runs shortly after startup and offers a new version in a non-blocking banner instead of a modal dialog, downloading nothing until **Update** is chosen.
   - The installer is verified against the release's SHA-256 checksum, launched with `/passive /norestart /relaunch`, and DevCleaner relaunches after the update.
 - **Windows installer and documentation** — a WiX-based installer provides a setup wizard (`DevCleaner-Setup-<version>.exe`) with a license agreement, Start menu and optional desktop shortcuts, per-machine install with update/repair/uninstall maintenance, and silent switches, plus a standalone MSI (`DevCleaner-<version>.msi`) for managed deployment. DevCleaner ships self-contained (no .NET runtime required), and a MkDocs Material user manual is published to GitHub Pages at https://alexnek.github.io/DevCleaner/ and linked from the main window toolbar and the About dialog.
+- **Annotated screenshots** — numbered, callout-annotated screenshots of the main window, charts, history, investigation, cleanup confirmation, settings, templates, custom rules, profile editor and About dialog in the user manual and README.
 
 [Unreleased]: https://github.com/AlexNek/DevCleaner/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/AlexNek/DevCleaner/releases/tag/v1.0.0
