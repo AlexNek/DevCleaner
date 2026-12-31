@@ -5,7 +5,9 @@ namespace DevCleaner.UI.ViewModels;
 
 /// <summary>
 /// Findings overview state: the folder tree with rollups, global KPI totals, the selected
-/// group's header and the throttled rebuild policy for incremental scan upserts.
+/// group's header and the throttled rebuild policy for incremental scan upserts. The tree
+/// construction lives in <see cref="FindingsGroupTree"/> and the totals/header/chips in
+/// <see cref="FindingsRollup"/>; this class owns the bound surface and delegates to them.
 /// </summary>
 public sealed class FindingsOverviewViewModel : ObservableObject
 {
@@ -18,22 +20,16 @@ public sealed class FindingsOverviewViewModel : ObservableObject
     /// <summary>Above the row limit the tree rebuilds after this many inserted rows.</summary>
     public const int IncrementalRebuildThreshold = 100;
 
-    private readonly Action _selectionChanged;
     private readonly Func<int> _ageThresholdDays;
-    private readonly HashSet<string> _expandedPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _knownPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<WarningCategoryViewModel> _allWarningCategories = [];
-    private FindingGroupViewModel? _root;
-    private string _selectedPath = string.Empty;
-    private string _activeWarningFilter = string.Empty;
-    private bool _syncing;
+    private readonly FindingsGroupTree _tree;
+    private readonly FindingsRollup _rollup;
     private bool _isWarningsExpanded;
-    private int _rowsSinceRebuild;
 
     public FindingsOverviewViewModel(Action selectionChanged, Func<int>? ageThresholdDays = null)
     {
-        _selectionChanged = selectionChanged;
         _ageThresholdDays = ageThresholdDays ?? (() => 0);
+        _rollup = new FindingsRollup(this);
+        _tree = new FindingsGroupTree(this, selectionChanged);
     }
 
     public ObservableCollection<FindingGroupViewModel> Nodes { get; } = [];
@@ -41,23 +37,23 @@ public sealed class FindingsOverviewViewModel : ObservableObject
     /// <summary>Warning category chips for the selected group (first two when collapsed, all when expanded).</summary>
     public ObservableCollection<WarningCategoryViewModel> WarningCategories { get; } = [];
 
-    public FindingGroupViewModel? SelectedGroup { get; private set; }
+    public FindingGroupViewModel? SelectedGroup { get; internal set; }
 
-    public string TotalCountText { get; private set; } = "0";
+    public string TotalCountText { get; internal set; } = "0";
 
-    public string TotalSizeText { get; private set; } = "0 B";
+    public string TotalSizeText { get; internal set; } = "0 B";
 
-    public string EligibleCountText { get; private set; } = "0";
+    public string EligibleCountText { get; internal set; } = "0";
 
-    public string EligibleSizeText { get; private set; } = "0 B";
+    public string EligibleSizeText { get; internal set; } = "0 B";
 
-    public string MarkedCountText { get; private set; } = "0";
+    public string MarkedCountText { get; internal set; } = "0";
 
-    public string MarkedSizeText { get; private set; } = "0 B";
+    public string MarkedSizeText { get; internal set; } = "0 B";
 
-    public string StaleCountText { get; private set; } = "0";
+    public string StaleCountText { get; internal set; } = "0";
 
-    public string StaleSizeText { get; private set; } = "0 B";
+    public string StaleSizeText { get; internal set; } = "0 B";
 
     /// <summary>Self-explanatory KPI label, e.g. "STALE — NOT MODIFIED 3+ YEARS".</summary>
     public string StaleLabelText
@@ -99,21 +95,21 @@ public sealed class FindingsOverviewViewModel : ObservableObject
         }
     }
 
-    public string SelectedTitle { get; private set; } = AllTitle;
+    public string SelectedTitle { get; internal set; } = AllTitle;
 
-    public string SelectedSummary { get; private set; } = "No findings yet. Run Scan to discover candidates.";
+    public string SelectedSummary { get; internal set; } = "No findings yet. Run Scan to discover candidates.";
 
-    public string SelectedWarningsText { get; private set; } = string.Empty;
+    public string SelectedWarningsText { get; internal set; } = string.Empty;
 
     public bool HasSelectedWarnings => SelectedWarningsText.Length > 0;
 
-    public bool HasMoreWarnings { get; private set; }
+    public bool HasMoreWarnings { get; internal set; }
 
     /// <summary>True when a warning category chip is filtering the findings table.</summary>
-    public bool HasActiveWarningFilter => _activeWarningFilter.Length > 0;
+    public bool HasActiveWarningFilter => ActiveWarningFilterKey.Length > 0;
 
     /// <summary>Human-readable description of the active warning filter.</summary>
-    public string ActiveWarningFilterText { get; private set; } = string.Empty;
+    public string ActiveWarningFilterText { get; internal set; } = string.Empty;
 
     /// <summary>True when the banner reveals every warning category chip of the group.</summary>
     public bool IsWarningsExpanded
@@ -121,10 +117,14 @@ public sealed class FindingsOverviewViewModel : ObservableObject
         get => _isWarningsExpanded;
         set
         {
-            if (SetProperty(ref _isWarningsExpanded, value))
+            if (_isWarningsExpanded == value)
             {
-                RefreshVisibleWarningCategories();
+                return;
             }
+
+            _isWarningsExpanded = value;
+            OnPropertyChanged();
+            _rollup.RefreshVisibleWarningCategories();
         }
     }
 
@@ -132,285 +132,36 @@ public sealed class FindingsOverviewViewModel : ObservableObject
     public void SetActiveWarningFilter(string key)
     {
         var normalized = key ?? string.Empty;
-        if (string.Equals(_activeWarningFilter, normalized, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(ActiveWarningFilterKey, normalized, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        _activeWarningFilter = normalized;
-        UpdateActiveWarningState();
+        ActiveWarningFilterKey = normalized;
+        _rollup.UpdateActiveWarningState();
     }
 
-    /// <summary>True when the row belongs to the selected group's subtree (or the tree has no selection).</summary>
-    public bool InScope(FindingRowViewModel row)
-    {
-        var selected = SelectedGroup;
-        if (selected is null || ReferenceEquals(selected, _root))
-        {
-            return true;
-        }
+    public bool InScope(FindingRowViewModel row) => _tree.InScope(row);
 
-        return selected.Contains(row);
-    }
-
-    /// <summary>Rebuilds the whole tree from the current rows, preserving selection and expansion by path.</summary>
-    public void Rebuild(IReadOnlyList<FindingRowViewModel> rows)
-    {
-        RememberExpandedNodes();
-        _rowsSinceRebuild = 0;
-        _root = FindingGroupTreeBuilder.Build(rows, AllTitle, OnNodeSelected);
-        Nodes.Clear();
-        Nodes.Add(_root);
-        var selected = FindByPath(_root, _selectedPath) ?? _root;
-        _syncing = true;
-        try
-        {
-            ApplyExpandedState(_root, depth: 0);
-            ExpandAncestors(selected);
-            selected.IsSelected = true;
-        }
-        finally
-        {
-            _syncing = false;
-        }
-
-        if (!selected.FullPath.Equals(_selectedPath, StringComparison.OrdinalIgnoreCase))
-        {
-            IsWarningsExpanded = false;
-        }
-
-        SelectedGroup = selected;
-        _selectedPath = selected.FullPath;
-        UpdateTotals(rows);
-        UpdateHeader();
-    }
+    public void Rebuild(IReadOnlyList<FindingRowViewModel> rows) => _tree.Rebuild(rows);
 
     /// <summary>Called after one row was added or replaced; returns true when the tree was rebuilt.</summary>
-    public bool NotifyRowsChanged(IReadOnlyList<FindingRowViewModel> rows)
-    {
-        _rowsSinceRebuild++;
-        if (rows.Count > AlwaysRebuildRowLimit && _rowsSinceRebuild < IncrementalRebuildThreshold)
-        {
-            return false;
-        }
-
-        Rebuild(rows);
-        return true;
-    }
+    public bool NotifyRowsChanged(IReadOnlyList<FindingRowViewModel> rows) => _tree.NotifyRowsChanged(rows);
 
     /// <summary>Recomputes rollups, totals and the header without rebuilding the tree.</summary>
-    public void RefreshRollups()
-    {
-        if (_root is null)
-        {
-            OnPropertyChanged(string.Empty);
-            return;
-        }
+    public void RefreshRollups() => _tree.RefreshRollups();
 
-        _root.RefreshRollups();
-        UpdateTotals(_root.AllRows);
-        UpdateHeader();
-    }
+    internal FindingGroupViewModel? Root { get; set; }
 
-    private void OnNodeSelected(FindingGroupViewModel node)
-    {
-        if (_syncing || ReferenceEquals(SelectedGroup, node))
-        {
-            return;
-        }
+    internal string SelectedPath { get; set; } = string.Empty;
 
-        SelectedGroup = node;
-        _selectedPath = node.FullPath;
-        IsWarningsExpanded = false;
-        UpdateHeader();
-        _selectionChanged();
-    }
+    internal string ActiveWarningFilterKey { get; set; } = string.Empty;
 
-    private void RememberExpandedNodes()
-    {
-        _expandedPaths.Clear();
-        _knownPaths.Clear();
-        if (_root is not null)
-        {
-            CollectState(_root);
-        }
-    }
+    internal bool WarningsExpandedFlag { get => _isWarningsExpanded; set => _isWarningsExpanded = value; }
 
-    private void CollectState(FindingGroupViewModel node)
-    {
-        _knownPaths.Add(node.FullPath);
-        if (node.IsExpanded)
-        {
-            _expandedPaths.Add(node.FullPath);
-        }
+    internal FindingsRollup Rollup => _rollup;
 
-        foreach (var child in node.Children)
-        {
-            CollectState(child);
-        }
-    }
+    internal void RaiseAll() => OnPropertyChanged(string.Empty);
 
-    private void ApplyExpandedState(FindingGroupViewModel node, int depth)
-    {
-        node.IsExpanded = depth == 0
-            || _expandedPaths.Contains(node.FullPath)
-            || (!_knownPaths.Contains(node.FullPath) && depth <= 1);
-        foreach (var child in node.Children)
-        {
-            ApplyExpandedState(child, depth + 1);
-        }
-    }
-
-    private static void ExpandAncestors(FindingGroupViewModel node)
-    {
-        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
-        {
-            parent.IsExpanded = true;
-        }
-    }
-
-    private static FindingGroupViewModel? FindByPath(FindingGroupViewModel node, string path)
-    {
-        if (node.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase))
-        {
-            return node;
-        }
-
-        foreach (var child in node.Children)
-        {
-            var found = FindByPath(child, path);
-            if (found is not null)
-            {
-                return found;
-            }
-        }
-
-        return null;
-    }
-
-    private void UpdateTotals(IReadOnlyList<FindingRowViewModel> rows)
-    {
-        var totalSize = 0L;
-        var eligibleSize = 0L;
-        var markedSize = 0L;
-        var staleSize = 0L;
-        var eligible = 0;
-        var marked = 0;
-        var stale = 0;
-        foreach (var row in rows)
-        {
-            var size = row.Finding.SizeBytes ?? 0;
-            totalSize += size;
-            if (row.Finding.IsEligibleForBulkSelection)
-            {
-                eligible++;
-                eligibleSize += size;
-            }
-
-            if (row.IsMarkedForAction)
-            {
-                marked++;
-                markedSize += size;
-            }
-
-            if (row.IsStale)
-            {
-                stale++;
-                staleSize += size;
-            }
-        }
-
-        TotalCountText = rows.Count.ToString("N0");
-        TotalSizeText = DisplayFormat.Bytes(totalSize);
-        EligibleCountText = eligible.ToString("N0");
-        EligibleSizeText = DisplayFormat.Bytes(eligibleSize);
-        MarkedCountText = marked.ToString("N0");
-        MarkedSizeText = DisplayFormat.Bytes(markedSize);
-        StaleCountText = stale.ToString("N0");
-        StaleSizeText = DisplayFormat.Bytes(staleSize);
-        OnPropertyChanged(string.Empty);
-    }
-
-    private void UpdateHeader()
-    {
-        var group = SelectedGroup;
-        if (group is null || group.Count == 0)
-        {
-            SelectedTitle = group?.Name ?? AllTitle;
-            SelectedSummary = "No findings yet. Run Scan to discover candidates.";
-            SelectedWarningsText = string.Empty;
-            HasMoreWarnings = false;
-            _isWarningsExpanded = false;
-            _allWarningCategories.Clear();
-            WarningCategories.Clear();
-            UpdateActiveWarningState();
-        }
-        else
-        {
-            SelectedTitle = group.Name;
-            SelectedSummary = $"{group.Count:N0} findings · {DisplayFormat.Bytes(group.TotalSizeBytes)} · "
-                + $"{group.EligibleCount:N0} eligible · {group.MarkedCount:N0} marked for action "
-                + $"({DisplayFormat.Bytes(group.MarkedSizeBytes)})";
-            var categories = FindingWarningsSummary.Summarize(group.AllRows);
-            _allWarningCategories.Clear();
-            foreach (var category in categories)
-            {
-                _allWarningCategories.Add(new WarningCategoryViewModel(
-                    category.Key,
-                    category.Text,
-                    category.FindingCount,
-                    category.SampleWarning));
-            }
-
-            var findingsWithWarnings = FindingWarningsSummary.CountFindingsWithWarnings(group.AllRows);
-            SelectedWarningsText = FindingWarningsSummary.Compact(findingsWithWarnings, _allWarningCategories.Count);
-            HasMoreWarnings = _allWarningCategories.Count > FindingWarningsSummary.CollapsedLimit;
-            if (!HasMoreWarnings)
-            {
-                _isWarningsExpanded = false;
-            }
-
-            UpdateActiveWarningState();
-            RefreshVisibleWarningCategories();
-        }
-
-        OnPropertyChanged(string.Empty);
-    }
-
-    private void RefreshVisibleWarningCategories()
-    {
-        WarningCategories.Clear();
-        var limit = _isWarningsExpanded
-            ? _allWarningCategories.Count
-            : FindingWarningsSummary.CollapsedLimit;
-        for (var index = 0; index < _allWarningCategories.Count && index < limit; index++)
-        {
-            WarningCategories.Add(_allWarningCategories[index]);
-        }
-    }
-
-    private void UpdateActiveWarningState()
-    {
-        foreach (var category in _allWarningCategories)
-        {
-            category.IsActive = _activeWarningFilter.Length > 0
-                && string.Equals(category.Key, _activeWarningFilter, StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (_activeWarningFilter.Length == 0)
-        {
-            ActiveWarningFilterText = string.Empty;
-        }
-        else
-        {
-            var match = _allWarningCategories.FirstOrDefault(category =>
-                string.Equals(category.Key, _activeWarningFilter, StringComparison.OrdinalIgnoreCase));
-            ActiveWarningFilterText = match is null
-                ? $"Filtered by warning: {_activeWarningFilter}"
-                : $"Filtered by warning: {match.Label}";
-        }
-
-        OnPropertyChanged(nameof(HasActiveWarningFilter));
-        OnPropertyChanged(nameof(ActiveWarningFilterText));
-    }
+    internal void Notify(string propertyName) => OnPropertyChanged(propertyName);
 }

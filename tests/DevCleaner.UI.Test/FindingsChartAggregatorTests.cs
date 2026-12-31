@@ -1,4 +1,5 @@
 using DevCleaner.Domain;
+using DevCleaner.UI.Services;
 using DevCleaner.UI.ViewModels;
 using FluentAssertions;
 using LiveChartsCore.SkiaSharpView;
@@ -68,7 +69,7 @@ public sealed class FindingsChartAggregatorTests
     [Fact]
     public void Charts_view_model_rebuilds_series_for_the_rows_it_is_given()
     {
-        var charts = new FindingsChartsViewModel();
+        var charts = new FindingsChartsViewModel(ChartPalette.Light);
         charts.HasFindings.Should().BeFalse();
         charts.HasDecisionBreakdown.Should().BeFalse();
 
@@ -104,7 +105,7 @@ public sealed class FindingsChartAggregatorTests
     [Fact]
     public void Charts_view_model_exposes_a_clickable_decision_legend_matching_the_donut()
     {
-        var charts = new FindingsChartsViewModel();
+        var charts = new FindingsChartsViewModel(ChartPalette.Light);
         charts.DecisionLegend.Should().BeEmpty();
 
         charts.Update(
@@ -127,7 +128,7 @@ public sealed class FindingsChartAggregatorTests
     [Fact]
     public void Decision_legend_is_empty_while_the_donut_is_hidden()
     {
-        var charts = new FindingsChartsViewModel();
+        var charts = new FindingsChartsViewModel(ChartPalette.Light);
         var keep = Row(@"C:\test\root\a\packages", "NuGet packages", 1024, CleanupDecision.Keep);
         var recycle = Row(@"C:\test\root\b\bin", ".NET bin/obj", 2048, CleanupDecision.Recycle);
 

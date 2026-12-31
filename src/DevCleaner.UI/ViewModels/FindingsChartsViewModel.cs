@@ -1,5 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using DevCleaner.Domain;
+using DevCleaner.UI.Services;
 using LiveChartsCore;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
@@ -24,9 +24,7 @@ public sealed record DecisionLegendItem(string Label, int Count, string Swatch)
 /// </summary>
 public sealed class FindingsChartsViewModel : ObservableObject
 {
-    private static readonly SKColor AccentColor = new(0x0F, 0x6C, 0xBD);
-    private static readonly SKColor TextColor = new(0x5C, 0x6B, 0x7A);
-    private static readonly SKColor DividerColor = new(0xED, 0xF1, 0xF5);
+    private readonly ChartPalette _palette;
 
     private ISeries[] _spaceByTemplateSeries = [];
     private Axis[] _spaceByTemplateXAxes = [];
@@ -35,6 +33,11 @@ public sealed class FindingsChartsViewModel : ObservableObject
     private IReadOnlyList<DecisionLegendItem> _decisionLegend = [];
     private bool _hasFindings;
     private bool _hasDecisionBreakdown;
+
+    public FindingsChartsViewModel(ChartPalette palette)
+    {
+        _palette = palette;
+    }
 
     public ISeries[] SpaceByTemplateSeries
     {
@@ -94,7 +97,7 @@ public sealed class FindingsChartsViewModel : ObservableObject
         BuildDecisions(decisions);
         DecisionLegend = HasDecisionBreakdown
             ? decisions
-                .Select(slice => new DecisionLegendItem(slice.Label, slice.Count, ToHex(DecisionColor(slice.Key))))
+                .Select(slice => new DecisionLegendItem(slice.Label, slice.Count, ToHex(_palette.DecisionColor(slice.Key))))
                 .ToArray()
             : [];
     }
@@ -106,7 +109,7 @@ public sealed class FindingsChartsViewModel : ObservableObject
             new RowSeries<double>
             {
                 Values = slices.Select(slice => slice.Value).ToArray(),
-                Fill = new SolidColorPaint(AccentColor),
+                Fill = new SolidColorPaint(_palette.Accent),
                 Stroke = null,
                 MaxBarWidth = 18,
                 Rx = 3,
@@ -120,8 +123,8 @@ public sealed class FindingsChartsViewModel : ObservableObject
             {
                 MinLimit = 0,
                 TextSize = 11,
-                LabelsPaint = new SolidColorPaint(TextColor),
-                SeparatorsPaint = new SolidColorPaint(DividerColor),
+                LabelsPaint = new SolidColorPaint(_palette.Text),
+                SeparatorsPaint = new SolidColorPaint(_palette.Divider),
                 Labeler = value => DisplayFormat.Bytes((long)value),
             },
         ];
@@ -134,7 +137,7 @@ public sealed class FindingsChartsViewModel : ObservableObject
                 MinStep = 1,
                 ForceStepToMin = true,
                 TextSize = 11.5,
-                LabelsPaint = new SolidColorPaint(TextColor),
+                LabelsPaint = new SolidColorPaint(_palette.Text),
                 SeparatorsPaint = null,
             },
         ];
@@ -147,11 +150,11 @@ public sealed class FindingsChartsViewModel : ObservableObject
             {
                 Values = [slice.Count],
                 Name = slice.Label,
-                Fill = new SolidColorPaint(DecisionColor(slice.Key)),
+                Fill = new SolidColorPaint(_palette.DecisionColor(slice.Key)),
                 // Slices are separate paths, so wherever two slices touch, their antialiased edges blend
                 // both decision colors into a thin third-color line. A card-colored separator keeps the
                 // edges smooth and clean: neighbouring slices are divided by a thin gap in the card color.
-                Stroke = new SolidColorPaint(SKColors.White, 1),
+                Stroke = new SolidColorPaint(_palette.Surface, 1),
                 InnerRadius = 38,
                 Pushout = 0,
                 HoverPushout = 2,
@@ -164,30 +167,4 @@ public sealed class FindingsChartsViewModel : ObservableObject
         return $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
     }
 
-    private static SKColor DecisionColor(string decisionKey)
-    {
-        return Enum.TryParse<CleanupDecision>(decisionKey, out var decision)
-            ? decision switch
-            {
-                CleanupDecision.Exclude => SoftOverWhite(new SKColor(0x8A, 0x5A, 0x00)),
-                CleanupDecision.Archive => SoftOverWhite(new SKColor(0x6D, 0x28, 0xD9)),
-                CleanupDecision.Recycle => SoftOverWhite(new SKColor(0x10, 0x7C, 0x41)),
-                CleanupDecision.DeletePermanently => SoftOverWhite(new SKColor(0xC4, 0x2B, 0x1C)),
-                _ => SoftOverWhite(new SKColor(0x47, 0x55, 0x69)),
-            }
-            : AccentColor;
-    }
-
-    /// <summary>
-    /// Pre-blends a decision color with the white card at half strength. Pie slices must be painted with
-    /// opaque fills: a translucent fill lets the card show through wherever two slices meet and renders
-    /// as a third color line.
-    /// </summary>
-    private static SKColor SoftOverWhite(SKColor color)
-    {
-        const int Alpha = 0x80;
-        return new SKColor(Blend(color.Red), Blend(color.Green), Blend(color.Blue));
-
-        static byte Blend(byte channel) => (byte)((channel * Alpha + 255 * (255 - Alpha)) / 255);
-    }
 }

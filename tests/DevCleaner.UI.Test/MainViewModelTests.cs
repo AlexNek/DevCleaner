@@ -1238,7 +1238,7 @@ public sealed class MainViewModelTests
             var decideHandler = new DecideHandler(Profiles);
             var investigateHandler = new InvestigateHandler(FileSystem, Shell, Rules);
             var sessionHandler = new ScanSessionHandler(Sessions, Clock);
-            var main = new MainViewModel(
+            var main = App.CreateMainViewModel(
                 settingsHandler,
                 scanWorkflow,
                 cleanupHandler,

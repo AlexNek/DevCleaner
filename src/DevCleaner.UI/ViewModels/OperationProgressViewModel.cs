@@ -128,7 +128,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         _isCleanupPaused = true;
         _isCleanupPauseOrStopRequested = false;
         _pausedAtTimestamp ??= _timeProvider.GetTimestamp();
-        StatusText = PausedStatusText();
+        StatusText = OperationStatusText.Paused(Value, Maximum);
     }
 
     /// <summary>Shows the cleanup as running again and resumes the elapsed label.</summary>
@@ -154,7 +154,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
             IsDeterminate = true;
             Maximum = Math.Max(1, Math.Max(_lastKnownCandidates, progress.CandidatesFound));
             Value = Math.Min(progress.CandidatesFound, Maximum);
-            StatusText = $"Analyzing {Value:0}/{Maximum:0}: {progress.CurrentPath}";
+            StatusText = OperationStatusText.Analyzing(Value, Maximum, progress.CurrentPath);
             return;
         }
 
@@ -163,7 +163,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
             _lastKnownCandidates = progress.CandidatesFound;
             IsIndeterminate = true;
             IsDeterminate = false;
-            StatusText = $"Discovering: {progress.DirectoriesVisited} directories visited, {progress.CandidatesFound} candidates found.";
+            StatusText = OperationStatusText.Discovering(progress.DirectoriesVisited, progress.CandidatesFound);
             return;
         }
 
@@ -171,7 +171,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         {
             IsIndeterminate = true;
             IsDeterminate = false;
-            StatusText = $"Checking roots: {progress.DirectoriesVisited} folders inspected.";
+            StatusText = OperationStatusText.CheckingRoots(progress.DirectoriesVisited);
         }
     }
 
@@ -181,9 +181,8 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         Maximum = Math.Max(Maximum, item.Total);
         Value = Math.Min(item.Processed, Maximum);
         StatusText = _isCleanupPaused
-            ? PausedStatusText()
-            : $"{DisplayFormat.OutcomeLabel(item.Outcome)} ({item.Processed}/{item.Total}): {item.Path}"
-                + (string.IsNullOrWhiteSpace(item.Reason) ? string.Empty : $" — {item.Reason}");
+            ? OperationStatusText.Paused(Value, Maximum)
+            : OperationStatusText.CleanupItem(item);
     }
 
     /// <summary>Updates the status line from a started cleanup item or its running recycle counts.</summary>
@@ -195,13 +194,7 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         }
 
         Maximum = Math.Max(Maximum, item.Total);
-        StatusText = item.Stage switch
-        {
-            CleanupItemStage.Recycling when item.WorkTotal > 0 =>
-                $"Recycling ({item.Current}/{item.Total}): {item.Path} — {item.WorkDone}/{item.WorkTotal} work points",
-            CleanupItemStage.Recycling => $"Recycling ({item.Current}/{item.Total}): {item.Path}…",
-            _ => $"Verifying ({item.Current}/{item.Total}): {item.Path}…",
-        };
+        StatusText = OperationStatusText.CleanupActivity(item);
     }
 
     private void StartElapsed()
@@ -220,10 +213,5 @@ public sealed partial class OperationProgressViewModel : ObservableObject
         _pausedAtTimestamp = null;
         _pausedDuration = TimeSpan.Zero;
         ElapsedText = string.Empty;
-    }
-
-    private string PausedStatusText()
-    {
-        return $"Paused at {Value:0}/{Maximum:0}. Resume to continue.";
     }
 }

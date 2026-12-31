@@ -100,19 +100,7 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
             return;
         }
 
-        var rule = new CustomRule
-        {
-            Id = selected.Rule.Id,
-            Name = Name.Trim(),
-            Description = Description.Trim(),
-            DirectoryName = string.IsNullOrWhiteSpace(DirectoryName) ? null : DirectoryName.Trim(),
-            RelativePathPattern = string.IsNullOrWhiteSpace(RelativePathPattern) ? null : RelativePathPattern.Trim(),
-            RequiredProjectMarkers = SplitList(RequiredProjectMarkersText),
-            Scope = Scope,
-            ExcludedPaths = SplitList(ExcludedPathsText),
-            ExcludedNames = SplitList(ExcludedNamesText),
-            Warning = Warning.Trim(),
-        };
+        var rule = CurrentDraft().Apply(selected.Rule.Id);
         var result = _ruleAuthoring.SaveCustomRule(rule);
         if (!result.Saved)
         {
@@ -155,58 +143,36 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
         StatusMessage = $"Deleted custom rule '{target.Name}'.";
     }
 
-    private void ReplaceAndSelect(CustomRuleListItemViewModel item)
-    {
-        var index = -1;
-        for (var i = 0; i < Rules.Count; i++)
-        {
-            if (string.Equals(Rules[i].Rule.Id, item.Rule.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                index = i;
-                break;
-            }
-        }
-
-        _loading = true;
-        try
-        {
-            if (index >= 0)
-            {
-                Rules[index] = item;
-            }
-            else
-            {
-                Rules.Add(item);
-            }
-
-            SelectedRule = item;
-        }
-        finally
-        {
-            _loading = false;
-        }
-
-        LoadFields(item.Rule);
-    }
+    private void ReplaceAndSelect(CustomRuleListItemViewModel item) => EditorCollection.ReplaceAndSelect(
+        Rules,
+        item,
+        entry => entry.Rule.Id,
+        value => _loading = value,
+        entry => SelectedRule = entry,
+        entry => LoadFields(entry.Rule));
 
     private void LoadFields(CustomRule? rule)
     {
-        Name = rule?.Name ?? string.Empty;
-        Description = rule?.Description ?? string.Empty;
-        DirectoryName = rule?.DirectoryName ?? string.Empty;
-        RelativePathPattern = rule?.RelativePathPattern ?? string.Empty;
-        RequiredProjectMarkersText = rule is null ? string.Empty : string.Join(", ", rule.RequiredProjectMarkers);
-        Scope = rule?.Scope ?? TemplateScope.DirectProjectChild;
-        ExcludedNamesText = rule is null ? string.Empty : string.Join(", ", rule.ExcludedNames);
-        ExcludedPathsText = rule is null ? string.Empty : string.Join(", ", rule.ExcludedPaths);
-        Warning = rule?.Warning ?? string.Empty;
+        var draft = CustomRuleDraft.From(rule);
+        Name = draft.Name;
+        Description = draft.Description;
+        DirectoryName = draft.DirectoryName;
+        RelativePathPattern = draft.RelativePathPattern;
+        RequiredProjectMarkersText = draft.RequiredProjectMarkersText;
+        Scope = draft.Scope;
+        ExcludedNamesText = draft.ExcludedNamesText;
+        ExcludedPathsText = draft.ExcludedPathsText;
+        Warning = draft.Warning;
     }
 
-    private static IReadOnlyList<string> SplitList(string text)
-    {
-        return text
-            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(item => item.Length > 0)
-            .ToList();
-    }
+    private CustomRuleDraft CurrentDraft() => new(
+        Name,
+        Description,
+        DirectoryName,
+        RelativePathPattern,
+        RequiredProjectMarkersText,
+        Scope,
+        ExcludedPathsText,
+        ExcludedNamesText,
+        Warning);
 }

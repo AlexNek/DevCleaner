@@ -28,4 +28,8 @@
     <ProjectReference Include="..\..\src\DevCleaner.Domain\DevCleaner.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\src\DevCleaner.UI\Themes\DevCleanerTheme.xaml" LogicalName="DevCleanerTheme.xaml" />
+  </ItemGroup>
+
 </Project>

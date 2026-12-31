@@ -182,8 +182,94 @@ public partial class App : System.Windows.Application
     private static void RegisterUserInterface(IServiceCollection services)
     {
         services.AddSingleton<IDialogService, DialogService>();
-        services.AddSingleton<MainViewModel>();
+        services.AddSingleton<MainViewModel>(provider => CreateMainViewModel(
+            provider.GetRequiredService<SettingsHandler>(),
+            provider.GetRequiredService<ScanWorkflowHandler>(),
+            provider.GetRequiredService<CleanupHandler>(),
+            provider.GetRequiredService<HistoryHandler>(),
+            provider.GetRequiredService<DecideHandler>(),
+            provider.GetRequiredService<InvestigateHandler>(),
+            provider.GetRequiredService<ProfileHandler>(),
+            provider.GetRequiredService<RuleAuthoringHandler>(),
+            provider.GetRequiredService<ScanSessionHandler>(),
+            provider.GetRequiredService<IUpdateService>(),
+            provider.GetRequiredService<IShellService>(),
+            provider.GetRequiredService<IDialogService>(),
+            provider.GetRequiredService<ILogger<MainViewModel>>()));
         services.AddSingleton<MainWindow>();
+    }
+
+    /// <summary>
+    /// Builds the main window's view-model graph — the child view models, the findings decision coordinator and
+    /// the five workflow coordinators — so composition lives in the root instead of the view-model constructor.
+    /// The bound busy flags stay on <see cref="MainViewModel"/>, which binds itself as the run context after
+    /// construction.
+    /// </summary>
+    public static MainViewModel CreateMainViewModel(
+        SettingsHandler settingsHandler,
+        ScanWorkflowHandler scanWorkflow,
+        CleanupHandler cleanupHandler,
+        HistoryHandler historyHandler,
+        DecideHandler decideHandler,
+        InvestigateHandler investigateHandler,
+        ProfileHandler profileHandler,
+        RuleAuthoringHandler ruleAuthoring,
+        ScanSessionHandler sessionHandler,
+        IUpdateService updateService,
+        IShellService shellService,
+        IDialogService dialogs,
+        ILogger<MainViewModel> logger)
+    {
+        var progress = new OperationProgressViewModel();
+        var warnings = new ScanWarningsViewModel();
+        var profileEditor = new ProfileEditorViewModel(profileHandler, ruleAuthoring, dialogs);
+        var findings = CreateFindings(investigateHandler, dialogs, decideHandler, profileEditor, progress);
+        var history = new HistoryViewModel(historyHandler, dialogs);
+        var settingsViewModel = CreateSettingsViewModel(settingsHandler, ruleAuthoring, dialogs);
+        var session = new SessionRestoreCoordinator(
+            settingsHandler, sessionHandler, profileEditor, findings, warnings, history, progress, settingsViewModel, dialogs);
+        var cleanup = new CleanupRunCoordinator(cleanupHandler, session, profileEditor, findings, history, progress, dialogs, logger);
+        var scan = new ScanRunCoordinator(scanWorkflow, session, cleanup, profileEditor, findings, warnings, progress, dialogs, logger);
+        var profileSync = new ProfileSyncCoordinator(session, cleanup, findings, profileEditor, progress);
+        var startup = new StartupCoordinator(settingsHandler, ruleAuthoring, profileHandler, session, profileEditor, progress, logger);
+        return new MainViewModel(
+            profileEditor, findings, history, new UpdateInfoBarViewModel(updateService, shellService),
+            progress, warnings, scan, cleanup, session, profileSync, startup, shellService, dialogs);
+    }
+
+    /// <summary>The findings view model with its decision coordinator and the factories D2 registers here.</summary>
+    private static FindingsViewModel CreateFindings(
+        InvestigateHandler investigateHandler,
+        IDialogService dialogs,
+        DecideHandler decideHandler,
+        ProfileEditorViewModel profileEditor,
+        OperationProgressViewModel progress)
+    {
+        var decisions = new FindingsDecisionCoordinator(
+            decideHandler,
+            () => profileEditor.CurrentProfile(),
+            profileEditor.ApplyExternalProfile,
+            message => progress.StatusText = message);
+        var investigationFactory = new Func<Finding, Func<Finding, CleanupDecision, Finding>, InvestigationViewModel>(
+            (finding, applyDecision) => new InvestigationViewModel(finding, investigateHandler, applyDecision));
+        var overviewFactory = new Func<Action, Func<int>?, FindingsOverviewViewModel>(
+            (selectionChanged, ageThresholdDays) => new FindingsOverviewViewModel(selectionChanged, ageThresholdDays));
+        var charts = new FindingsChartsViewModel(ThemeChartPaletteProvider.FromApplicationResources().GetPalette());
+        return new FindingsViewModel(
+            investigateHandler, dialogs, investigationFactory, overviewFactory, decisions, () => 0, charts);
+    }
+
+    /// <summary>The settings window's tabs, each over the handler that owns its persistence.</summary>
+    private static SettingsViewModel CreateSettingsViewModel(
+        SettingsHandler settingsHandler,
+        RuleAuthoringHandler ruleAuthoring,
+        IDialogService dialogs)
+    {
+        return new SettingsViewModel(
+            new GeneralSettingsViewModel(settingsHandler, dialogs),
+            new TemplateVisibilityViewModel(ruleAuthoring, settingsHandler),
+            new TemplateEditorViewModel(ruleAuthoring, dialogs),
+            new CustomRuleEditorViewModel(ruleAuthoring, dialogs));
     }
 
     /// <summary>

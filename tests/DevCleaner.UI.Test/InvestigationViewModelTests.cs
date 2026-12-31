@@ -63,14 +63,14 @@ public sealed class InvestigationViewModelTests
         vm.StatsText.Should().Be($"2.0 KB · 3 files · {vm.AgeText} old · last write {vm.LastWriteText}");
         vm.Warnings.Should().Equal("Build outputs may be regenerated.");
         vm.HasWarnings.Should().BeTrue();
-        vm.Entries.Should().BeEmpty();
-        vm.LargestFiles.Should().BeEmpty();
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.EntriesStatus.Should().BeEmpty();
-        vm.LargestStatus.Should().Be("Largest files not loaded yet.");
-        vm.IsLoadingContents.Should().BeFalse();
-        vm.IsLoadingLargest.Should().BeFalse();
-        vm.CanGoUp.Should().BeFalse();
+        vm.Contents.Entries.Should().BeEmpty();
+        vm.Contents.LargestFiles.Should().BeEmpty();
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.EntriesStatus.Should().BeEmpty();
+        vm.Contents.LargestStatus.Should().Be("Largest files not loaded yet.");
+        vm.Contents.IsLoadingContents.Should().BeFalse();
+        vm.Contents.IsLoadingLargest.Should().BeFalse();
+        vm.Contents.CanGoUp.Should().BeFalse();
     }
 
     [Fact]
@@ -290,22 +290,22 @@ public sealed class InvestigationViewModelTests
 
         await vm.InitializeAsync();
 
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.EntriesStatus.Should().Be("4 entries.");
-        vm.IsLoadingContents.Should().BeFalse();
-        vm.CanGoUp.Should().BeFalse();
-        vm.Entries.Select(entry => entry.Name).Should().Equal("link", "sub", "app.dll", "app.pdb");
-        vm.Entries[0].KindText.Should().Be("Folder (reparse point)");
-        vm.Entries[0].IsReparsePoint.Should().BeTrue();
-        vm.Entries[0].SizeText.Should().Be("—");
-        vm.Entries[1].KindText.Should().Be("Folder");
-        vm.Entries[1].SizeText.Should().Be("10 B");
-        vm.Entries[1].FileCountText.Should().Be("1");
-        vm.Entries[1].AgeText.Should().NotBe("—");
-        vm.Entries[2].KindText.Should().Be("File");
-        vm.Entries[2].SizeText.Should().Be("1.0 KB");
-        vm.Entries[2].FileCountText.Should().Be("—");
-        vm.Entries[3].SizeText.Should().Be("512 B");
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.EntriesStatus.Should().Be("4 entries.");
+        vm.Contents.IsLoadingContents.Should().BeFalse();
+        vm.Contents.CanGoUp.Should().BeFalse();
+        vm.Contents.Entries.Select(entry => entry.Name).Should().Equal("link", "sub", "app.dll", "app.pdb");
+        vm.Contents.Entries[0].KindText.Should().Be("Folder (reparse point)");
+        vm.Contents.Entries[0].IsReparsePoint.Should().BeTrue();
+        vm.Contents.Entries[0].SizeText.Should().Be("—");
+        vm.Contents.Entries[1].KindText.Should().Be("Folder");
+        vm.Contents.Entries[1].SizeText.Should().Be("10 B");
+        vm.Contents.Entries[1].FileCountText.Should().Be("1");
+        vm.Contents.Entries[1].AgeText.Should().NotBe("—");
+        vm.Contents.Entries[2].KindText.Should().Be("File");
+        vm.Contents.Entries[2].SizeText.Should().Be("1.0 KB");
+        vm.Contents.Entries[2].FileCountText.Should().Be("—");
+        vm.Contents.Entries[3].SizeText.Should().Be("512 B");
     }
 
     [Fact]
@@ -315,32 +315,32 @@ public sealed class InvestigationViewModelTests
         BuildBinTree(harness);
         var vm = harness.Create(Finding());
         await vm.InitializeAsync();
-        var link = vm.Entries[0];
-        var sub = vm.Entries[1];
-        var file = vm.Entries[2];
+        var link = vm.Contents.Entries[0];
+        var sub = vm.Contents.Entries[1];
+        var file = vm.Contents.Entries[2];
 
-        await vm.OpenEntryCommand.ExecuteAsync(file);
+        await vm.Contents.OpenEntryCommand.ExecuteAsync(file);
         harness.Shell.OpenedFiles.Should().Equal(@"C:\test\root\app\bin\app.dll");
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
 
-        await vm.OpenEntryCommand.ExecuteAsync(link);
-        vm.EntriesStatus.Should().Be("'link' is a reparse point and is never followed.");
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        await vm.Contents.OpenEntryCommand.ExecuteAsync(link);
+        vm.Contents.EntriesStatus.Should().Be("'link' is a reparse point and is never followed.");
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
 
-        await vm.OpenEntryCommand.ExecuteAsync(null);
-        vm.EntriesStatus.Should().Be("'link' is a reparse point and is never followed.");
-        vm.Entries.Should().HaveCount(4);
+        await vm.Contents.OpenEntryCommand.ExecuteAsync(null);
+        vm.Contents.EntriesStatus.Should().Be("'link' is a reparse point and is never followed.");
+        vm.Contents.Entries.Should().HaveCount(4);
 
-        await vm.OpenEntryCommand.ExecuteAsync(sub);
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin\sub");
-        vm.EntriesStatus.Should().Be("1 entries.");
-        vm.Entries.Select(entry => entry.Name).Should().Equal("x.txt");
-        vm.CanGoUp.Should().BeTrue();
+        await vm.Contents.OpenEntryCommand.ExecuteAsync(sub);
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin\sub");
+        vm.Contents.EntriesStatus.Should().Be("1 entries.");
+        vm.Contents.Entries.Select(entry => entry.Name).Should().Equal("x.txt");
+        vm.Contents.CanGoUp.Should().BeTrue();
 
-        await vm.GoUpCommand.ExecuteAsync(null);
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.Entries.Should().HaveCount(4);
-        vm.CanGoUp.Should().BeFalse();
+        await vm.Contents.GoUpCommand.ExecuteAsync(null);
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.Entries.Should().HaveCount(4);
+        vm.Contents.CanGoUp.Should().BeFalse();
     }
 
     [Fact]
@@ -350,17 +350,17 @@ public sealed class InvestigationViewModelTests
         BuildBinTree(harness);
         var vm = harness.Create(Finding());
         await vm.InitializeAsync();
-        await vm.OpenEntryCommand.ExecuteAsync(vm.Entries[1]);
+        await vm.Contents.OpenEntryCommand.ExecuteAsync(vm.Contents.Entries[1]);
         harness.FileSystem.AddFile(@"C:\test\root\app\bin\sub\y.txt", 5);
 
-        await vm.RefreshCommand.ExecuteAsync(null);
-        vm.Entries.Select(entry => entry.Name).Should().Equal("x.txt", "y.txt");
-        vm.EntriesStatus.Should().Be("2 entries.");
+        await vm.Contents.RefreshCommand.ExecuteAsync(null);
+        vm.Contents.Entries.Select(entry => entry.Name).Should().Equal("x.txt", "y.txt");
+        vm.Contents.EntriesStatus.Should().Be("2 entries.");
 
-        vm.CurrentPath = @"C:\test\elsewhere";
-        await vm.RefreshCommand.ExecuteAsync(null);
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.Entries.Should().HaveCount(4);
+        vm.Contents.CurrentPath = @"C:\test\elsewhere";
+        await vm.Contents.RefreshCommand.ExecuteAsync(null);
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.Entries.Should().HaveCount(4);
     }
 
     [Fact]
@@ -371,18 +371,18 @@ public sealed class InvestigationViewModelTests
         var vm = harness.Create(Finding());
         await vm.InitializeAsync();
 
-        await vm.GoUpCommand.ExecuteAsync(null);
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.Entries.Should().HaveCount(4);
+        await vm.Contents.GoUpCommand.ExecuteAsync(null);
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.Entries.Should().HaveCount(4);
 
-        vm.CurrentPath = @"C:\test\root\app\bin\ghost\deep";
-        vm.CanGoUp.Should().BeTrue();
+        vm.Contents.CurrentPath = @"C:\test\root\app\bin\ghost\deep";
+        vm.Contents.CanGoUp.Should().BeTrue();
 
-        await vm.GoUpCommand.ExecuteAsync(null);
+        await vm.Contents.GoUpCommand.ExecuteAsync(null);
 
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin\ghost");
-        vm.Entries.Should().BeEmpty();
-        vm.EntriesStatus.Should().Be("Cannot read folder: Directory not found.");
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin\ghost");
+        vm.Contents.Entries.Should().BeEmpty();
+        vm.Contents.EntriesStatus.Should().Be("Cannot read folder: Directory not found.");
     }
 
     [Fact]
@@ -395,19 +395,19 @@ public sealed class InvestigationViewModelTests
 
         await vm.InitializeAsync();
 
-        vm.CurrentPath.Should().Be(@"C:\test\root\app\bin");
-        vm.Entries.Should().BeEmpty();
-        vm.EntriesStatus.Should().Be("Cannot read folder: Access denied.");
-        vm.IsLoadingContents.Should().BeFalse();
+        vm.Contents.CurrentPath.Should().Be(@"C:\test\root\app\bin");
+        vm.Contents.Entries.Should().BeEmpty();
+        vm.Contents.EntriesStatus.Should().Be("Cannot read folder: Access denied.");
+        vm.Contents.IsLoadingContents.Should().BeFalse();
 
         var throwing = new InvestigationViewModel(
             Finding(),
             new InvestigateHandler(new ThrowingFileSystem(), new FakeShellService(), new InMemoryRuleStore()));
         await throwing.InitializeAsync();
 
-        throwing.Entries.Should().BeEmpty();
-        throwing.EntriesStatus.Should().Be("Cannot read folder: list failed");
-        throwing.IsLoadingContents.Should().BeFalse();
+        throwing.Contents.Entries.Should().BeEmpty();
+        throwing.Contents.EntriesStatus.Should().Be("Cannot read folder: list failed");
+        throwing.Contents.IsLoadingContents.Should().BeFalse();
     }
 
     [Fact]
@@ -417,26 +417,26 @@ public sealed class InvestigationViewModelTests
         BuildBinTree(harness);
         var vm = harness.Create(Finding());
 
-        await vm.LoadLargestFilesCommand.ExecuteAsync(null);
+        await vm.Contents.LoadLargestFilesCommand.ExecuteAsync(null);
 
-        vm.LargestStatus.Should().Be("3 largest files.");
-        vm.LargestFiles.Select(file => file.Name).Should().Equal("app.dll", "app.pdb", "x.txt");
-        vm.LargestFiles.Select(file => file.SizeText).Should().Equal("1.0 KB", "512 B", "10 B");
-        vm.LargestFiles[0].Path.Should().Be(@"C:\test\root\app\bin\app.dll");
-        vm.IsLoadingLargest.Should().BeFalse();
+        vm.Contents.LargestStatus.Should().Be("3 largest files.");
+        vm.Contents.LargestFiles.Select(file => file.Name).Should().Equal("app.dll", "app.pdb", "x.txt");
+        vm.Contents.LargestFiles.Select(file => file.SizeText).Should().Equal("1.0 KB", "512 B", "10 B");
+        vm.Contents.LargestFiles[0].Path.Should().Be(@"C:\test\root\app\bin\app.dll");
+        vm.Contents.IsLoadingLargest.Should().BeFalse();
 
         var empty = harness.Create(Finding() with { Path = @"C:\test\root\empty\bin" });
-        await empty.LoadLargestFilesCommand.ExecuteAsync(null);
-        empty.LargestFiles.Should().BeEmpty();
-        empty.LargestStatus.Should().Be("No files found beneath this folder.");
+        await empty.Contents.LoadLargestFilesCommand.ExecuteAsync(null);
+        empty.Contents.LargestFiles.Should().BeEmpty();
+        empty.Contents.LargestStatus.Should().Be("No files found beneath this folder.");
 
         var throwing = new InvestigationViewModel(
             Finding(),
             new InvestigateHandler(new ThrowingFileSystem(), new FakeShellService(), new InMemoryRuleStore()));
-        await throwing.LoadLargestFilesCommand.ExecuteAsync(null);
-        throwing.LargestFiles.Should().BeEmpty();
-        throwing.LargestStatus.Should().Be("Could not scan files: largest failed");
-        throwing.IsLoadingLargest.Should().BeFalse();
+        await throwing.Contents.LoadLargestFilesCommand.ExecuteAsync(null);
+        throwing.Contents.LargestFiles.Should().BeEmpty();
+        throwing.Contents.LargestStatus.Should().Be("Could not scan files: largest failed");
+        throwing.Contents.IsLoadingLargest.Should().BeFalse();
     }
 
     [Fact]
@@ -446,25 +446,25 @@ public sealed class InvestigationViewModelTests
         harness.FileSystem.AddDirectory(@"C:\test\root\app\bin");
         var vm = harness.Create(Finding());
 
-        vm.OpenFileAtCommand.Execute(null);
-        vm.OpenFileAtCommand.Execute("   ");
+        vm.Contents.OpenFileAtCommand.Execute(null);
+        vm.Contents.OpenFileAtCommand.Execute("   ");
         harness.Shell.OpenedFiles.Should().BeEmpty();
 
-        vm.OpenFileAtCommand.Execute(@"C:\test\root\app\bin\app.dll");
+        vm.Contents.OpenFileAtCommand.Execute(@"C:\test\root\app\bin\app.dll");
         harness.Shell.OpenedFiles.Should().Equal(@"C:\test\root\app\bin\app.dll");
 
-        vm.OpenContainingFolderCommand.Execute(null);
+        vm.Contents.OpenContainingFolderCommand.Execute(null);
         harness.Shell.OpenedContainers.Should().Equal(@"C:\test\root\app\bin");
 
-        vm.OpenContainingFolderCommand.Execute(@"C:\test\root\app\bin\app.dll");
+        vm.Contents.OpenContainingFolderCommand.Execute(@"C:\test\root\app\bin\app.dll");
         harness.Shell.OpenedContainers.Should().Equal(@"C:\test\root\app\bin", @"C:\test\root\app\bin\app.dll");
 
         harness.Shell.FailureMessage = "boom";
-        vm.OpenFileAtCommand.Execute(@"C:\test\root\app\bin\app.dll");
-        vm.EntriesStatus.Should().Be("Could not open file: boom");
+        vm.Contents.OpenFileAtCommand.Execute(@"C:\test\root\app\bin\app.dll");
+        vm.Contents.EntriesStatus.Should().Be("Could not open file: boom");
 
-        vm.OpenContainingFolderCommand.Execute(null);
-        vm.EntriesStatus.Should().Be("Could not open folder: boom");
+        vm.Contents.OpenContainingFolderCommand.Execute(null);
+        vm.Contents.EntriesStatus.Should().Be("Could not open folder: boom");
     }
 
     [Fact]
