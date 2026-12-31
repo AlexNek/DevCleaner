@@ -14,9 +14,6 @@ public static class OperationStatusText
     public static string Discovering(int directoriesVisited, int candidatesFound)
         => $"Discovering: {directoriesVisited} directories visited, {candidatesFound} candidates found.";
 
-    public static string CheckingRoots(int directoriesVisited)
-        => $"Checking roots: {directoriesVisited} folders inspected.";
-
     public static string Paused(double value, double maximum)
         => $"Paused at {value:0}/{maximum:0}. Resume to continue.";
 

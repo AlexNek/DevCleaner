@@ -13,7 +13,7 @@ public sealed class CleanupHandler
 {
     private readonly IHistoryStore _historyStore;
     private readonly IClock _clock;
-    private readonly ArchiveHandler _archiveHandler;
+    private readonly IArchiveHandler _archiveHandler;
     private readonly CleanupItemProcessor _processor;
     private readonly ILogger<CleanupHandler> _logger;
 
@@ -23,14 +23,14 @@ public sealed class CleanupHandler
         IPermanentDeletionService permanentDeletion,
         IArchiveService archiveService,
         IHistoryStore historyStore,
-        ISystemEnvironment environment,
+        IArchiveHandler archiveHandler,
         IClock clock,
         ILogger<CleanupHandler> logger)
     {
         _historyStore = historyStore;
         _clock = clock;
         _logger = logger;
-        _archiveHandler = new ArchiveHandler(environment);
+        _archiveHandler = archiveHandler;
         _processor = new CleanupItemProcessor(fileSystem, archiveService, recycleBin, permanentDeletion, clock, logger);
     }
 

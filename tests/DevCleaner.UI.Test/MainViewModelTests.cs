@@ -1224,14 +1224,19 @@ public sealed class MainViewModelTests
             var profileHandler = new ProfileHandler(Profiles, Sessions);
             var ruleAuthoring = new RuleAuthoringHandler(Rules);
             var scanWorkflow = new ScanWorkflowHandler(
-                Rules, FileSystem, Environment, Clock, NullLogger<ScanWorkflowHandler>.Instance);
+                Rules,
+                FileSystem,
+                new BroadRootAnalyzer(FileSystem, Environment),
+                new ScanEngine(FileSystem, NullLogger<ScanWorkflowHandler>.Instance),
+                Clock,
+                NullLogger<ScanWorkflowHandler>.Instance);
             var cleanupHandler = new CleanupHandler(
                 FileSystem,
                 Recycle,
                 Permanent,
                 Archive,
                 HistoryStore,
-                Environment,
+                new ArchiveHandler(Environment),
                 Clock,
                 NullLogger<CleanupHandler>.Instance);
             var historyHandler = new HistoryHandler(HistoryStore, Exporter);
