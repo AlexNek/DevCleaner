@@ -654,6 +654,7 @@ public sealed class FindingsOverviewTests
             investigate,
             new FakeDialogService(),
             (finding, applyDecision) => new InvestigationViewModel(finding, investigate, applyDecision),
+            (selectionChanged, ageThresholdDays) => new FindingsOverviewViewModel(selectionChanged, ageThresholdDays),
             coordinator,
             () => 30,
             new FindingsChartsViewModel(ChartPalette.Light));

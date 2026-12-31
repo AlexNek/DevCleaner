@@ -223,21 +223,9 @@ public partial class App : System.Windows.Application
         var progress = new OperationProgressViewModel();
         var warnings = new ScanWarningsViewModel();
         var profileEditor = new ProfileEditorViewModel(profileHandler, ruleAuthoring, dialogs);
-        var decisions = new FindingsDecisionCoordinator(
-            decideHandler,
-            () => profileEditor.CurrentProfile(),
-            profileEditor.ApplyExternalProfile,
-            message => progress.StatusText = message);
-        var investigationFactory = new Func<Finding, Func<Finding, CleanupDecision, Finding>, InvestigationViewModel>(
-            (finding, applyDecision) => new InvestigationViewModel(finding, investigateHandler, applyDecision));
-        var charts = new FindingsChartsViewModel(ThemeChartPaletteProvider.FromApplicationResources().GetPalette());
-        var findings = new FindingsViewModel(investigateHandler, dialogs, investigationFactory, decisions, () => 0, charts);
+        var findings = CreateFindings(investigateHandler, dialogs, decideHandler, profileEditor, progress);
         var history = new HistoryViewModel(historyHandler, dialogs);
-        var settingsViewModel = new SettingsViewModel(
-            new GeneralSettingsViewModel(settingsHandler, dialogs),
-            new TemplateVisibilityViewModel(ruleAuthoring, settingsHandler),
-            new TemplateEditorViewModel(ruleAuthoring, dialogs),
-            new CustomRuleEditorViewModel(ruleAuthoring, dialogs));
+        var settingsViewModel = CreateSettingsViewModel(settingsHandler, ruleAuthoring, dialogs);
         var session = new SessionRestoreCoordinator(
             settingsHandler, sessionHandler, profileEditor, findings, warnings, history, progress, settingsViewModel, dialogs);
         var cleanup = new CleanupRunCoordinator(cleanupHandler, session, profileEditor, findings, history, progress, dialogs, logger);
@@ -245,19 +233,43 @@ public partial class App : System.Windows.Application
         var profileSync = new ProfileSyncCoordinator(session, cleanup, findings, profileEditor, progress);
         var startup = new StartupCoordinator(settingsHandler, ruleAuthoring, profileHandler, session, profileEditor, progress, logger);
         return new MainViewModel(
-            profileEditor,
-            findings,
-            history,
-            new UpdateInfoBarViewModel(updateService, shellService),
-            progress,
-            warnings,
-            scan,
-            cleanup,
-            session,
-            profileSync,
-            startup,
-            shellService,
-            dialogs);
+            profileEditor, findings, history, new UpdateInfoBarViewModel(updateService, shellService),
+            progress, warnings, scan, cleanup, session, profileSync, startup, shellService, dialogs);
+    }
+
+    /// <summary>The findings view model with its decision coordinator and the factories D2 registers here.</summary>
+    private static FindingsViewModel CreateFindings(
+        InvestigateHandler investigateHandler,
+        IDialogService dialogs,
+        DecideHandler decideHandler,
+        ProfileEditorViewModel profileEditor,
+        OperationProgressViewModel progress)
+    {
+        var decisions = new FindingsDecisionCoordinator(
+            decideHandler,
+            () => profileEditor.CurrentProfile(),
+            profileEditor.ApplyExternalProfile,
+            message => progress.StatusText = message);
+        var investigationFactory = new Func<Finding, Func<Finding, CleanupDecision, Finding>, InvestigationViewModel>(
+            (finding, applyDecision) => new InvestigationViewModel(finding, investigateHandler, applyDecision));
+        var overviewFactory = new Func<Action, Func<int>?, FindingsOverviewViewModel>(
+            (selectionChanged, ageThresholdDays) => new FindingsOverviewViewModel(selectionChanged, ageThresholdDays));
+        var charts = new FindingsChartsViewModel(ThemeChartPaletteProvider.FromApplicationResources().GetPalette());
+        return new FindingsViewModel(
+            investigateHandler, dialogs, investigationFactory, overviewFactory, decisions, () => 0, charts);
+    }
+
+    /// <summary>The settings window's tabs, each over the handler that owns its persistence.</summary>
+    private static SettingsViewModel CreateSettingsViewModel(
+        SettingsHandler settingsHandler,
+        RuleAuthoringHandler ruleAuthoring,
+        IDialogService dialogs)
+    {
+        return new SettingsViewModel(
+            new GeneralSettingsViewModel(settingsHandler, dialogs),
+            new TemplateVisibilityViewModel(ruleAuthoring, settingsHandler),
+            new TemplateEditorViewModel(ruleAuthoring, dialogs),
+            new CustomRuleEditorViewModel(ruleAuthoring, dialogs));
     }
 
     /// <summary>

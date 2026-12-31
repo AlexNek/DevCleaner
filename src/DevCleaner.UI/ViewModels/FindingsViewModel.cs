@@ -29,6 +29,7 @@ public sealed partial class FindingsViewModel : ObservableObject
         InvestigateHandler investigateHandler,
         IDialogService dialogs,
         Func<Finding, Func<Finding, CleanupDecision, Finding>, InvestigationViewModel> investigationFactory,
+        Func<Action, Func<int>?, FindingsOverviewViewModel> overviewFactory,
         FindingsDecisionCoordinator decisions,
         Func<int> ageThresholdDays,
         FindingsChartsViewModel charts)
@@ -43,7 +44,7 @@ public sealed partial class FindingsViewModel : ObservableObject
         DecisionEditing = new FindingsDecisionEditing(this, decisions, () => _ageThresholdDays());
         _bulk = new FindingsBulkActions(this, decisions, DecisionEditing);
         _navigation = new FindingsViewNavigation(this, decisions);
-        Overview = new FindingsOverviewViewModel(RefreshFilter, () => _ageThresholdDays());
+        Overview = overviewFactory(RefreshFilter, () => _ageThresholdDays());
         Filter = new FindingsFilter();
         Filter.Changed += RefreshFilter;
         Filter.PropertyChanged += (_, e) => _navigation.OnFilterPropertyChanged(e.PropertyName);

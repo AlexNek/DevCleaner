@@ -149,7 +149,6 @@ public sealed partial class InvestigationViewModel : ObservableObject
 
         _finding = updated;
         OnPropertyChanged(string.Empty);
-        Contents.ResetToRoot();
         RequestClose?.Invoke();
     }
 

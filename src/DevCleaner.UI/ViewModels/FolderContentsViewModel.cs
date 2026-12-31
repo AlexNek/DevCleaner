@@ -9,7 +9,7 @@ namespace DevCleaner.UI.ViewModels;
 /// <summary>
 /// The content browser of an investigation: the folder entries grid, the largest-files grid, the current
 /// path with its navigation, and the shell open actions — reading the folder root through the parent's
-/// selector so a re-excluded finding reloads it. Never follows reparse points.
+/// selector, so it always reads the root of the finding the parent currently holds. Never follows reparse points.
 /// </summary>
 public sealed partial class FolderContentsViewModel : ObservableObject
 {
@@ -44,8 +44,6 @@ public sealed partial class FolderContentsViewModel : ObservableObject
     public bool CanGoUp => PathText.IsWithin(_rootPathSelector(), CurrentPath);
 
     public Task LoadAsync() => LoadContentsAsync(_rootPathSelector());
-
-    public void ResetToRoot() => _ = LoadContentsAsync(_rootPathSelector());
 
     [RelayCommand]
     private async Task GoUpAsync()

@@ -599,6 +599,7 @@ public sealed class FindingsViewModelTests
                 investigateHandler,
                 Dialogs,
                 (finding, applyDecision) => new InvestigationViewModel(finding, investigateHandler, applyDecision),
+                (selectionChanged, ageThresholdDays) => new FindingsOverviewViewModel(selectionChanged, ageThresholdDays),
                 coordinator,
                 () => AgeThresholdDays,
                 new FindingsChartsViewModel(ChartPalette.Light));
