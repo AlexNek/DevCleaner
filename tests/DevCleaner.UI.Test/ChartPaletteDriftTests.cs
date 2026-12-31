@@ -63,7 +63,12 @@ public sealed class ChartPaletteDriftTests
     private static Func<string, Color?> Lookup()
     {
         var brushes = ReadThemeBrushes();
-        return key => brushes.TryGetValue(key, out var hex) ? Parse(hex) : null;
+        // Fail on an unknown key instead of returning null: a null lets the provider's Light
+        // fallback silently mask a typo in the keys ThemeChartPaletteProvider asks for.
+        return key => brushes.TryGetValue(key, out var hex)
+            ? Parse(hex)
+            : throw new InvalidOperationException(
+                $"the provider requested '{key}', which the theme does not define — the drift test's token list is out of sync");
     }
 
     private static Dictionary<string, string> ReadThemeBrushes()
