@@ -108,7 +108,7 @@ public sealed class DialogService : IDialogService
 
     public void ShowAbout()
     {
-        var window = new AboutDialog(_updateService, _shellService)
+        var window = new AboutDialog(new AboutDialogViewModel(_updateService, _shellService))
         {
             Owner = MainWindowOwner,
         };

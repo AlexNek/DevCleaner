@@ -15,17 +15,17 @@
         <!--  App identity  -->
         <StackPanel HorizontalAlignment="Center">
             <Image Width="64" Height="64" Source="pack://application:,,,/Assets/DevCleaner.ico" />
-            <TextBlock x:Name="AppNameText"
-                       Margin="0,12,0,0"
+            <TextBlock Margin="0,12,0,0"
                        HorizontalAlignment="Center"
                        FontSize="20"
                        FontWeight="SemiBold"
-                       Foreground="{StaticResource DcTextPrimaryBrush}" />
-            <TextBlock x:Name="VersionText"
-                       Margin="0,4,0,0"
+                       Foreground="{StaticResource DcTextPrimaryBrush}"
+                       Text="{Binding AppNameText}" />
+            <TextBlock Margin="0,4,0,0"
                        HorizontalAlignment="Center"
                        FontSize="13"
-                       Foreground="{StaticResource DcTextSecondaryBrush}" />
+                       Foreground="{StaticResource DcTextSecondaryBrush}"
+                       Text="{Binding VersionText}" />
         </StackPanel>
 
         <!--  Description  -->
@@ -42,40 +42,38 @@
                    HorizontalAlignment="Center"
                    FontSize="12"
                    Foreground="{StaticResource DcTextPrimaryBrush}">
-            <Hyperlink x:Name="DocsLink" Click="DocsLink_Click">
+            <Hyperlink Command="{Binding OpenDocumentationCommand}">
                 <Run Text="Documentation" />
             </Hyperlink>
             <Run Text=" · " />
-            <Hyperlink x:Name="RepoLink" Click="RepoLink_Click">
-                <Run x:Name="RepoLinkText" />
+            <Hyperlink Command="{Binding OpenRepositoryCommand}">
+                <Run Text="{Binding RepositoryLinkText, Mode=OneWay}" />
             </Hyperlink>
         </TextBlock>
 
         <!--  Update status  -->
         <StackPanel Margin="0,16,0,0">
-            <TextBlock x:Name="UpdateStatusText"
-                       HorizontalAlignment="Center"
+            <TextBlock HorizontalAlignment="Center"
                        FontSize="12"
                        Foreground="{StaticResource DcTextSecondaryBrush}"
-                       Text="Checking for updates…"
+                       Text="{Binding StatusText}"
                        TextAlignment="Center"
                        TextWrapping="Wrap"
-                       Visibility="Collapsed" />
+                       Visibility="{Binding IsStatusVisible, Converter={StaticResource DcBoolToVis}}" />
             <StackPanel HorizontalAlignment="Center" Orientation="Horizontal">
                 <!--  Check for updates  -->
-                <ui:Button x:Name="CheckForUpdatesButton"
-                           Margin="0,8,4,0"
+                <ui:Button Margin="0,8,4,0"
                            Icon="{ui:SymbolIcon ArrowSync16}"
                            Content="Check for updates"
-                           Click="CheckForUpdatesClick" />
+                           Command="{Binding CheckForUpdatesCommand}"
+                           Visibility="{Binding IsCheckButtonVisible, Converter={StaticResource DcBoolToVis}}" />
                 <!--  Update now (shown when an update is available)  -->
-                <ui:Button x:Name="UpdateNowButton"
-                           Margin="4,8,0,0"
+                <ui:Button Margin="4,8,0,0"
                            Appearance="Primary"
                            Icon="{ui:SymbolIcon ArrowDownload24}"
                            Content="Update now"
-                           Visibility="Collapsed"
-                           Click="UpdateNowClick" />
+                           Command="{Binding InstallUpdateCommand}"
+                           Visibility="{Binding IsUpdateNowVisible, Converter={StaticResource DcBoolToVis}}" />
             </StackPanel>
         </StackPanel>
 
@@ -86,6 +84,6 @@
                    Appearance="Primary"
                    Content="Close"
                    IsDefault="True"
-                   Click="CloseClick" />
+                   Command="{Binding CloseCommand}" />
     </StackPanel>
 </Window>
