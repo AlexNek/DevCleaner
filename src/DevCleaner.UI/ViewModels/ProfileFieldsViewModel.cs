@@ -107,7 +107,7 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
 
             if (collapsed.DroppedPaths.Count > 0)
             {
-                StatusMessage = DescribeDroppedNested(collapsed.DroppedPaths);
+                StatusMessage = ProfileRootList.DescribeDroppedNested(collapsed.DroppedPaths);
             }
 
             RebuildCustomRuleToggles(profile.CustomRuleIds);
@@ -141,8 +141,9 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
     public bool AddRootPath(string? path)
     {
         var normalized = PathText.Normalize(path);
-        if (!TryValidateAbsolutePath(path, normalized))
+        if (ProfileRootList.DescribeInvalidAbsolute(path, normalized) is { } invalidMessage)
         {
+            StatusMessage = invalidMessage;
             return false;
         }
 
@@ -158,43 +159,11 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
             return false;
         }
 
-        var nestedRoots = RemoveNestedRoots(normalized);
+        var nestedRoots = ProfileRootList.RemoveNested(Roots, normalized);
         Roots.Add(new RootItemViewModel(normalized, _templates, []));
         StatusMessage = nestedRoots.Count == 0
             ? $"Added root '{normalized}'. Built-in templates are detected automatically; user templates can be enabled if needed."
             : $"Added root '{normalized}' and removed nested root(s) {string.Join(", ", nestedRoots)}. Built-in templates are detected automatically; user templates can be enabled if needed.";
-        return true;
-    }
-
-    private List<string> RemoveNestedRoots(string broaderPath)
-    {
-        var nested = Roots.Where(root => PathText.IsWithin(broaderPath, root.Path)).ToList();
-        var removed = new List<string>(nested.Count);
-        foreach (var root in nested)
-        {
-            Roots.Remove(root);
-            removed.Add($"'{root.Path}'");
-        }
-
-        return removed;
-    }
-
-    private static string DescribeDroppedNested(IReadOnlyList<string> droppedPaths)
-    {
-        var list = string.Join(", ", droppedPaths.Select(path => $"'{path}'"));
-        return droppedPaths.Count == 1
-            ? $"Skipped nested root {list}: it is already inside another configured root."
-            : $"Skipped nested roots {list}: they are already inside another configured root.";
-    }
-
-    private bool TryValidateAbsolutePath(string? path, string normalized)
-    {
-        if (normalized.Length == 0 || !PathText.IsAbsolute(normalized))
-        {
-            StatusMessage = $"'{path}' is not an absolute folder path.";
-            return false;
-        }
-
         return true;
     }
 
@@ -223,7 +192,7 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
                 .Select(root => new RootConfiguration { Path = root.Path, EnabledTemplateIds = root.EnabledTemplateIds })
                 .ToList(),
             CustomRuleIds = CustomRuleToggles.Where(toggle => toggle.IsEnabled).Select(toggle => toggle.RuleId).ToList(),
-            Exclusions = SplitLines(ExclusionsText),
+            Exclusions = ListTextParser.SplitLines(ExclusionsText),
             ArchiveDirectory = string.IsNullOrWhiteSpace(archive) ? null : archive,
             AgeThresholdDays = ParseAgeThresholdDays(),
             AllowPermanentDeletion = AllowPermanentDeletion,
@@ -241,13 +210,5 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
         }
     }
 
-    private int ExclusionCount => SplitLines(ExclusionsText).Count;
-
-    private static IReadOnlyList<string> SplitLines(string text)
-    {
-        return text
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(line => line.Length > 0)
-            .ToList();
-    }
+    private int ExclusionCount => ListTextParser.SplitLines(ExclusionsText).Count;
 }

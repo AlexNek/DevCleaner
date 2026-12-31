@@ -600,7 +600,8 @@ public sealed class FindingsViewModelTests
                 Dialogs,
                 (finding, applyDecision) => new InvestigationViewModel(finding, investigateHandler, applyDecision),
                 coordinator,
-                () => AgeThresholdDays);
+                () => AgeThresholdDays,
+                new FindingsChartsViewModel(ChartPalette.Light));
         }
 
         public InMemoryProfileStore ProfileStore { get; } = new();

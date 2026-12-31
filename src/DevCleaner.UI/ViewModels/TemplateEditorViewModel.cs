@@ -129,23 +129,7 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
             return;
         }
 
-        var template = selected.Template with
-        {
-            Name = Name.Trim(),
-            Description = Description.Trim(),
-            CandidateDirectoryNames = SplitList(CandidateDirectoryNamesText),
-            MarkerPatterns = SplitList(MarkerPatternsText),
-            Scope = Scope,
-            ExcludedNames = SplitList(ExcludedNamesText),
-            Warning = Warning.Trim(),
-            Consequence = Consequence.Trim(),
-            SuggestedDecision = SuggestedDecision,
-            IsBuildArtifact = IsBuildArtifact,
-            IsDependencyFolder = IsDependencyFolder,
-            IsGeneratedOutput = IsGeneratedOutput,
-            RequiresOutputEvidence = RequiresOutputEvidence,
-            IsBuiltIn = false,
-        };
+        var template = CurrentDraft().ApplyTo(selected.Template);
         var result = _ruleAuthoring.SaveTemplate(template);
         if (!result.Saved)
         {
@@ -194,62 +178,44 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         StatusMessage = $"Deleted template '{target.Name}'.";
     }
 
-    private void ReplaceAndSelect(TemplateListItemViewModel item)
-    {
-        var index = -1;
-        for (var i = 0; i < Templates.Count; i++)
-        {
-            if (string.Equals(Templates[i].Template.Id, item.Template.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                index = i;
-                break;
-            }
-        }
-
-        _loading = true;
-        try
-        {
-            if (index >= 0)
-            {
-                Templates[index] = item;
-            }
-            else
-            {
-                Templates.Add(item);
-            }
-
-            SelectedTemplate = item;
-        }
-        finally
-        {
-            _loading = false;
-        }
-
-        LoadFields(item.Template);
-    }
+    private void ReplaceAndSelect(TemplateListItemViewModel item) => EditorCollection.ReplaceAndSelect(
+        Templates,
+        item,
+        entry => entry.Template.Id,
+        value => _loading = value,
+        entry => SelectedTemplate = entry,
+        entry => LoadFields(entry.Template));
 
     private void LoadFields(CleanupTemplate? template)
     {
-        Name = template?.Name ?? string.Empty;
-        Description = template?.Description ?? string.Empty;
-        CandidateDirectoryNamesText = template is null ? string.Empty : string.Join(", ", template.CandidateDirectoryNames);
-        MarkerPatternsText = template is null ? string.Empty : string.Join(", ", template.MarkerPatterns);
-        ExcludedNamesText = template is null ? string.Empty : string.Join(", ", template.ExcludedNames);
-        Warning = template?.Warning ?? string.Empty;
-        Consequence = template?.Consequence ?? string.Empty;
-        Scope = template?.Scope ?? TemplateScope.DirectProjectChild;
-        SuggestedDecision = template?.SuggestedDecision ?? CleanupDecision.Recycle;
-        IsBuildArtifact = template?.IsBuildArtifact ?? true;
-        IsDependencyFolder = template?.IsDependencyFolder ?? false;
-        IsGeneratedOutput = template?.IsGeneratedOutput ?? false;
-        RequiresOutputEvidence = template?.RequiresOutputEvidence ?? false;
+        var draft = TemplateDraft.From(template);
+        Name = draft.Name;
+        Description = draft.Description;
+        CandidateDirectoryNamesText = draft.CandidateDirectoryNamesText;
+        MarkerPatternsText = draft.MarkerPatternsText;
+        ExcludedNamesText = draft.ExcludedNamesText;
+        Warning = draft.Warning;
+        Consequence = draft.Consequence;
+        Scope = draft.Scope;
+        SuggestedDecision = draft.SuggestedDecision;
+        IsBuildArtifact = draft.IsBuildArtifact;
+        IsDependencyFolder = draft.IsDependencyFolder;
+        IsGeneratedOutput = draft.IsGeneratedOutput;
+        RequiresOutputEvidence = draft.RequiresOutputEvidence;
     }
 
-    private static IReadOnlyList<string> SplitList(string text)
-    {
-        return text
-            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(item => item.Length > 0)
-            .ToList();
-    }
+    private TemplateDraft CurrentDraft() => new(
+        Name,
+        Description,
+        CandidateDirectoryNamesText,
+        MarkerPatternsText,
+        ExcludedNamesText,
+        Warning,
+        Consequence,
+        Scope,
+        SuggestedDecision,
+        IsBuildArtifact,
+        IsDependencyFolder,
+        IsGeneratedOutput,
+        RequiresOutputEvidence);
 }

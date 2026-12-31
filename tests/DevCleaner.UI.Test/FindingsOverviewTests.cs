@@ -655,7 +655,8 @@ public sealed class FindingsOverviewTests
             new FakeDialogService(),
             (finding, applyDecision) => new InvestigationViewModel(finding, investigate, applyDecision),
             coordinator,
-            () => 30);
+            () => 30,
+            new FindingsChartsViewModel(ChartPalette.Light));
         return (viewModel, statuses);
     }
 }

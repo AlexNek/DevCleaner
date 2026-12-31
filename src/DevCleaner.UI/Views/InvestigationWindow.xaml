@@ -129,32 +129,32 @@
                         <ui:Button Style="{StaticResource DcSmallButtonStyle}"
                                    Icon="{ui:SymbolIcon ArrowUp24}"
                                    Content="Up"
-                                   Command="{Binding GoUpCommand}"
-                                   IsEnabled="{Binding CanGoUp}" />
+                                   Command="{Binding Contents.GoUpCommand}"
+                                   IsEnabled="{Binding Contents.CanGoUp}" />
                         <ui:Button Style="{StaticResource DcSmallButtonStyle}"
                                    Icon="{ui:SymbolIcon ArrowClockwise24}"
                                    Content="Refresh"
-                                   Command="{Binding RefreshCommand}" />
+                                   Command="{Binding Contents.RefreshCommand}" />
                         <ui:Button Style="{StaticResource DcSmallButtonStyle}"
                                    Margin="0,0,10,0"
                                    Icon="{ui:SymbolIcon FolderOpen24}"
                                    Content="Open in Explorer"
-                                   Command="{Binding OpenContainingFolderCommand}" />
+                                   Command="{Binding Contents.OpenContainingFolderCommand}" />
                         <TextBlock Margin="0,0,0,4"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    Foreground="{StaticResource DcTextSecondaryBrush}"
-                                   Text="{Binding CurrentPath}" />
+                                   Text="{Binding Contents.CurrentPath}" />
                     </WrapPanel>
 
                     <TextBlock Grid.Row="1"
                                Margin="0,0,0,6"
                                Style="{StaticResource DcCaptionStyle}"
-                               Text="{Binding EntriesStatus}" />
+                               Text="{Binding Contents.EntriesStatus}" />
 
                     <DataGrid Grid.Row="2"
                               Style="{StaticResource DcDataGridStyle}"
-                              ItemsSource="{Binding Entries}"
+                              ItemsSource="{Binding Contents.Entries}"
                               IsReadOnly="True"
                               SelectionMode="Single"
                               EnableRowVirtualization="True">
@@ -174,7 +174,7 @@
                                                        Icon="{ui:SymbolIcon Eye24}"
                                                        ToolTip="Open"
                                                        AutomationProperties.Name="Open"
-                                                       Command="{Binding DataContext.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       Command="{Binding DataContext.Contents.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                        CommandParameter="{Binding}" />
                                             <ui:Button Style="{StaticResource DcIconButtonStyle}"
                                                        Margin="4,0,0,0"
@@ -182,7 +182,7 @@
                                                        Icon="{ui:SymbolIcon FolderOpen24}"
                                                        ToolTip="Open containing folder"
                                                        AutomationProperties.Name="Open containing folder"
-                                                       Command="{Binding DataContext.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       Command="{Binding DataContext.Contents.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                        CommandParameter="{Binding Path}" />
                                         </StackPanel>
                                     </DataTemplate>
@@ -205,16 +205,16 @@
                         <ui:Button Style="{StaticResource DcSmallButtonStyle}"
                                    Icon="{ui:SymbolIcon Search24}"
                                    Content="Find largest files"
-                                   Command="{Binding LoadLargestFilesCommand}" />
+                                   Command="{Binding Contents.LoadLargestFilesCommand}" />
                         <TextBlock Margin="10,0,0,0"
                                    VerticalAlignment="Center"
                                    Style="{StaticResource DcCaptionStyle}"
-                                   Text="{Binding LargestStatus}" />
+                                   Text="{Binding Contents.LargestStatus}" />
                     </StackPanel>
 
                     <DataGrid Grid.Row="2"
                               Style="{StaticResource DcDataGridStyle}"
-                              ItemsSource="{Binding LargestFiles}"
+                              ItemsSource="{Binding Contents.LargestFiles}"
                               IsReadOnly="True"
                               SelectionMode="Single"
                               EnableRowVirtualization="True">
@@ -232,7 +232,7 @@
                                                        Icon="{ui:SymbolIcon Eye24}"
                                                        ToolTip="Open"
                                                        AutomationProperties.Name="Open"
-                                                       Command="{Binding DataContext.OpenFileAtCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       Command="{Binding DataContext.Contents.OpenFileAtCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                        CommandParameter="{Binding Path}" />
                                             <ui:Button Style="{StaticResource DcIconButtonStyle}"
                                                        Margin="4,0,0,0"
@@ -240,7 +240,7 @@
                                                        Icon="{ui:SymbolIcon FolderOpen24}"
                                                        ToolTip="Open containing folder"
                                                        AutomationProperties.Name="Open containing folder"
-                                                       Command="{Binding DataContext.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       Command="{Binding DataContext.Contents.OpenContainingFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                        CommandParameter="{Binding Path}" />
                                         </StackPanel>
                                     </DataTemplate>

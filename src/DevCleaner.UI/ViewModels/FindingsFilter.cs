@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DevCleaner.Domain;
@@ -19,8 +18,9 @@ public sealed partial class FindingsFilter : ObservableObject
     public const string AllAges = "All ages";
     public const string StaleAge = "Stale (older than threshold)";
     public const string RecentAge = "Not stale";
-    private const long BytesPerMegabyte = 1024L * 1024L;
 
+    private readonly FindingsFilterOptions _options;
+    private readonly FindingsFilterMatcher _matcher;
     private bool _suspend;
     private bool _rebuildingOptions;
     private string _rootFilter = AllRoots;
@@ -34,6 +34,8 @@ public sealed partial class FindingsFilter : ObservableObject
 
     public FindingsFilter()
     {
+        _options = new FindingsFilterOptions(this);
+        _matcher = new FindingsFilterMatcher(this);
         DecisionFilterOptions = new ObservableCollection<string>(
             new[] { AllDecisions }.Concat(Enum.GetValues<CleanupDecision>().Select(DisplayFormat.DecisionLabel)));
         StatusFilterOptions = new ObservableCollection<string>(
@@ -119,106 +121,30 @@ public sealed partial class FindingsFilter : ObservableObject
     }
 
     /// <summary>True when the row satisfies every active filter.</summary>
-    public bool Matches(FindingRowViewModel row)
-    {
-        var finding = row.Finding;
-        if (!FilterEquals(_rootFilter, AllRoots, finding.RootPath))
-        {
-            return false;
-        }
-
-        if (!FilterEquals(_templateFilter, AllTemplates, finding.TemplateName))
-        {
-            return false;
-        }
-
-        if (_warningFilter.Length > 0
-            && !finding.Warnings.Any(warning => FindingWarningsSummary.MatchesCategory(warning, _warningFilter)))
-        {
-            return false;
-        }
-
-        if (!FilterEquals(_decisionFilter, AllDecisions, DisplayFormat.DecisionLabel(finding.Decision)))
-        {
-            return false;
-        }
-
-        if (!FilterEquals(_statusFilter, AllStatuses, DisplayFormat.StatusLabel(finding.Status)))
-        {
-            return false;
-        }
-
-        if (_ageFilter == StaleAge && !row.IsStale)
-        {
-            return false;
-        }
-
-        if (_ageFilter == RecentAge && row.IsStale)
-        {
-            return false;
-        }
-
-        if (TryGetMinSizeBytes(out var minBytes) && (finding.SizeBytes ?? 0) < minBytes)
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(_searchText))
-        {
-            var search = _searchText.Trim();
-            var matches = finding.Path.Contains(search, StringComparison.OrdinalIgnoreCase)
-                || (finding.ProjectPath?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
-                || finding.TemplateName.Contains(search, StringComparison.OrdinalIgnoreCase)
-                || finding.Warnings.Any(warning => warning.Contains(search, StringComparison.OrdinalIgnoreCase));
-            if (!matches)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    public bool Matches(FindingRowViewModel row) => _matcher.Matches(row);
 
     /// <summary>Rebuilds option lists from a new finding set and resets stale selections.</summary>
-    public void RebuildOptions(IEnumerable<Finding> findings)
+    public void RebuildOptions(IEnumerable<Finding> findings) => _options.RebuildOptions(findings);
+
+    /// <summary>Adds filter options for a finding discovered incrementally.</summary>
+    public void EnsureOption(Finding finding) => _options.EnsureOption(finding);
+
+    // Internal members the option-list maintenance drives; the selected values and guard flags stay owned here.
+    internal bool Suspending { get => _suspend; set => _suspend = value; }
+
+    internal bool RebuildingOptions { get => _rebuildingOptions; set => _rebuildingOptions = value; }
+
+    internal string RootFilterValue { get => _rootFilter; set => _rootFilter = value; }
+
+    internal string TemplateFilterValue { get => _templateFilter; set => _templateFilter = value; }
+
+    internal string WarningFilterValue { get => _warningFilter; set => _warningFilter = value; }
+
+    internal void NotifyFiltersChanged()
     {
-        var roots = findings.Select(finding => finding.RootPath).ToList();
-        var templates = findings.Select(finding => finding.TemplateName).ToList();
-        _suspend = true;
-        _rebuildingOptions = true;
-        try
-        {
-            RebuildOptionList(RootFilterOptions, roots);
-            RebuildOptionList(TemplateFilterOptions, templates);
-            if (!RootFilterOptions.Contains(_rootFilter, StringComparer.OrdinalIgnoreCase))
-            {
-                _rootFilter = AllRoots;
-            }
-
-            if (!TemplateFilterOptions.Contains(_templateFilter, StringComparer.OrdinalIgnoreCase))
-            {
-                _templateFilter = AllTemplates;
-            }
-
-            _warningFilter = string.Empty;
-        }
-        finally
-        {
-            _rebuildingOptions = false;
-            _suspend = false;
-        }
-
-        // Re-sync the boxes with the surviving selection once the option lists are updated.
         OnPropertyChanged(nameof(RootFilter));
         OnPropertyChanged(nameof(TemplateFilter));
         OnPropertyChanged(nameof(WarningFilter));
-    }
-
-    /// <summary>Adds filter options for a finding discovered incrementally.</summary>
-    public void EnsureOption(Finding finding)
-    {
-        Ensure(RootFilterOptions, finding.RootPath, AllRoots);
-        Ensure(TemplateFilterOptions, finding.TemplateName, AllTemplates);
     }
 
     [RelayCommand]
@@ -278,94 +204,6 @@ public sealed partial class FindingsFilter : ObservableObject
         }
 
         SetFilter(ref field, value, propertyName);
-    }
-
-    private bool TryGetMinSizeBytes(out long minBytes)
-    {
-        minBytes = 0;
-        if (string.IsNullOrWhiteSpace(_minSizeMbText))
-        {
-            return false;
-        }
-
-        if (!double.TryParse(_minSizeMbText.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var megabytes)
-            || megabytes <= 0)
-        {
-            return false;
-        }
-
-        minBytes = (long)(megabytes * BytesPerMegabyte);
-        return true;
-    }
-
-    private static void RebuildOptionList(ObservableCollection<string> options, IEnumerable<string> values)
-    {
-        var all = options[0];
-        var desired = new List<string> { all };
-        desired.AddRange(values
-            .Where(value => !string.Equals(value, all, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase));
-
-        // The leading "All ..." entry (index 0) is never removed: removing it resets a bound
-        // ComboBox (which pushes null through SelectedItem) and can leave the box blank after a scan.
-        for (var index = options.Count - 1; index >= 1; index--)
-        {
-            if (!desired.Contains(options[index], StringComparer.OrdinalIgnoreCase))
-            {
-                options.RemoveAt(index);
-            }
-        }
-
-        for (var target = 1; target < desired.Count; target++)
-        {
-            var existing = IndexOfOption(options, desired[target]);
-            if (existing == target)
-            {
-                continue;
-            }
-
-            if (existing > target)
-            {
-                options.Move(existing, target);
-            }
-            else
-            {
-                options.Insert(target, desired[target]);
-            }
-        }
-    }
-
-    private static int IndexOfOption(ObservableCollection<string> options, string value)
-    {
-        for (var index = 0; index < options.Count; index++)
-        {
-            if (string.Equals(options[index], value, StringComparison.OrdinalIgnoreCase))
-            {
-                return index;
-            }
-        }
-
-        return -1;
-    }
-
-    private static void Ensure(ObservableCollection<string> options, string value, string all)
-    {
-        if (string.Equals(value, all, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        if (!options.Contains(value, StringComparer.OrdinalIgnoreCase))
-        {
-            options.Add(value);
-        }
-    }
-
-    private static bool FilterEquals(string selected, string all, string value)
-    {
-        return string.Equals(selected, all, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(selected, value, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Normalize(string? value, string fallback)
