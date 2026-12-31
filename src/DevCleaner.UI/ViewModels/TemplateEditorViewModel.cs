@@ -60,15 +60,16 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         LoadFields(value?.Template);
     }
 
-    /// <summary>Reloads templates from the rule store and selects the first one.</summary>
-    public void Load()
+    /// <summary>Reloads templates from the rule store off the calling thread and selects the first one.</summary>
+    public async Task LoadAsync()
     {
         var selectedId = SelectedTemplate?.Template.Id;
+        var templates = await _ruleAuthoring.LoadTemplatesAsync().ConfigureAwait(true);
         _loading = true;
         try
         {
             Templates.Clear();
-            foreach (var template in _ruleAuthoring.LoadTemplates())
+            foreach (var template in templates)
             {
                 Templates.Add(new TemplateListItemViewModel(template));
             }
@@ -114,7 +115,7 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SaveTemplate()
+    private async Task SaveTemplateAsync()
     {
         var selected = SelectedTemplate;
         if (selected is null)
@@ -130,7 +131,7 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         }
 
         var template = CurrentDraft().ApplyTo(selected.Template);
-        var result = _ruleAuthoring.SaveTemplate(template);
+        var result = await _ruleAuthoring.SaveTemplateAsync(template).ConfigureAwait(true);
         if (!result.Saved)
         {
             StatusMessage = string.Join(" ", result.Errors);
@@ -142,7 +143,7 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DeleteTemplate()
+    private async Task DeleteTemplateAsync()
     {
         var selected = SelectedTemplate;
         if (selected is null)
@@ -162,7 +163,7 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
             return;
         }
 
-        _ruleAuthoring.DeleteUserTemplate(target.Id);
+        await _ruleAuthoring.DeleteUserTemplateAsync(target.Id).ConfigureAwait(true);
         _loading = true;
         try
         {

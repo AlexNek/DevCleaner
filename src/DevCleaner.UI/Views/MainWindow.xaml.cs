@@ -10,6 +10,7 @@ public partial class MainWindow : FluentWindow
 {
     private System.Windows.Controls.DataGrid? _findingsGrid;
     private bool _isStoppingCleanupForClose;
+    private bool _sessionSaveFlushed;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -31,6 +32,11 @@ public partial class MainWindow : FluentWindow
         if (_isStoppingCleanupForClose || !viewModel.IsCleaning)
         {
             e.Cancel = _isStoppingCleanupForClose;
+            if (!e.Cancel)
+            {
+                await FlushSessionSaveAsync(viewModel);
+            }
+
             return;
         }
 
@@ -43,8 +49,24 @@ public partial class MainWindow : FluentWindow
         finally
         {
             _isStoppingCleanupForClose = false;
+            await FlushSessionSaveAsync(viewModel);
             Close();
         }
+    }
+
+    /// <summary>
+    /// Gives the queued session writes one chance to reach the store on the path that closes the window; the queue's
+    /// own disposal flush covers the exits that bypass this one (refactors/05 D2). Once per close sequence.
+    /// </summary>
+    private async Task FlushSessionSaveAsync(MainViewModel viewModel)
+    {
+        if (_sessionSaveFlushed)
+        {
+            return;
+        }
+
+        _sessionSaveFlushed = true;
+        await viewModel.FlushSessionSaveAsync();
     }
 
     private async void OnContentRendered(object? sender, EventArgs e)

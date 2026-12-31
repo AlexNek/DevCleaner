@@ -20,10 +20,13 @@ public sealed class SettingsHandler
         return _settingsStore.Load();
     }
 
-    /// <summary>Persists settings.</summary>
-    public void Save(UserSettings settings)
+    /// <summary>Loads settings off the calling thread.</summary>
+    public Task<UserSettings> LoadAsync() => Task.Run(Load);
+
+    /// <summary>Persists settings off the calling thread.</summary>
+    public Task SaveAsync(UserSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        _settingsStore.Save(settings);
+        return Task.Run(() => _settingsStore.Save(settings));
     }
 }

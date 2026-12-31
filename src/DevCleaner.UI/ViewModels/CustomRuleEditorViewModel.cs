@@ -53,15 +53,16 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
         LoadFields(value?.Rule);
     }
 
-    /// <summary>Reloads custom rules from the rule store.</summary>
-    public void Load()
+    /// <summary>Reloads custom rules from the rule store off the calling thread.</summary>
+    public async Task LoadAsync()
     {
         var selectedId = SelectedRule?.Rule.Id;
+        var rules = await _ruleAuthoring.LoadCustomRulesAsync().ConfigureAwait(true);
         _loading = true;
         try
         {
             Rules.Clear();
-            foreach (var rule in _ruleAuthoring.LoadCustomRules())
+            foreach (var rule in rules)
             {
                 Rules.Add(new CustomRuleListItemViewModel(rule));
             }
@@ -91,7 +92,7 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SaveRule()
+    private async Task SaveRuleAsync()
     {
         var selected = SelectedRule;
         if (selected is null)
@@ -101,7 +102,7 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
         }
 
         var rule = CurrentDraft().Apply(selected.Rule.Id);
-        var result = _ruleAuthoring.SaveCustomRule(rule);
+        var result = await _ruleAuthoring.SaveCustomRuleAsync(rule).ConfigureAwait(true);
         if (!result.Saved)
         {
             StatusMessage = string.Join(" ", result.Errors);
@@ -113,7 +114,7 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DeleteRule()
+    private async Task DeleteRuleAsync()
     {
         var selected = SelectedRule;
         if (selected is null)
@@ -127,7 +128,7 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
             return;
         }
 
-        _ruleAuthoring.DeleteCustomRule(target.Id);
+        await _ruleAuthoring.DeleteCustomRuleAsync(target.Id).ConfigureAwait(true);
         _loading = true;
         try
         {

@@ -23,33 +23,28 @@ public sealed class HistoryHandler
         return _historyStore.LoadIndex();
     }
 
-    /// <summary>Loads a full run by identifier, or null when the run no longer exists.</summary>
-    public CleanupRunRecord? LoadRun(string runId)
-    {
-        return _historyStore.LoadRun(runId);
-    }
+    /// <summary>Loads the run index off the calling thread, newest first.</summary>
+    public Task<IReadOnlyList<HistoryRunSummary>> LoadRunsAsync() => Task.Run(LoadRuns);
 
-    /// <summary>Deletes one run and its index entry.</summary>
-    public void DeleteRun(string runId)
-    {
-        _historyStore.DeleteRun(runId);
-    }
+    /// <summary>Loads a full run by identifier off the calling thread, or null when the run no longer exists.</summary>
+    public Task<CleanupRunRecord?> LoadRunAsync(string runId) => Task.Run(() => _historyStore.LoadRun(runId));
 
-    /// <summary>Removes all history runs.</summary>
-    public void Clear()
-    {
-        _historyStore.Clear();
-    }
+    /// <summary>Deletes one run and its index entry off the calling thread.</summary>
+    public Task DeleteRunAsync(string runId) => Task.Run(() => _historyStore.DeleteRun(runId));
 
-    /// <summary>Exports a run to a local HTML or CSV file; never uploads or syncs anything.</summary>
-    public OperationResult ExportRun(string runId, ReportFormat format, string destinationPath)
-    {
-        var run = _historyStore.LoadRun(runId);
-        if (run is null)
+    /// <summary>Removes all history runs off the calling thread.</summary>
+    public Task ClearAsync() => Task.Run(_historyStore.Clear);
+
+    /// <summary>Exports a run to a local HTML or CSV file off the calling thread; never uploads or syncs anything.</summary>
+    public Task<OperationResult> ExportRunAsync(string runId, ReportFormat format, string destinationPath)
+        => Task.Run(() =>
         {
-            return OperationResult.Fail($"Run '{runId}' was not found in history.");
-        }
+            var run = _historyStore.LoadRun(runId);
+            if (run is null)
+            {
+                return OperationResult.Fail($"Run '{runId}' was not found in history.");
+            }
 
-        return _reportExporter.Export(run, format, destinationPath);
-    }
+            return _reportExporter.Export(run, format, destinationPath);
+        });
 }

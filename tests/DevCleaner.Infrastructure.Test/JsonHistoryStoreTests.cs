@@ -90,6 +90,42 @@ public sealed class JsonHistoryStoreTests
     }
 
     [Fact]
+    public void AppendRun_leaves_no_temp_file_behind()
+    {
+        using var temp = new TempDirectory();
+        var store = CreateStore(temp);
+        var directory = temp.Combine("history");
+
+        store.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+
+        File.Exists(Path.Combine(directory, "run-1.jsonl")).Should().BeTrue();
+        Directory.EnumerateFiles(directory, "*.tmp").Should().BeEmpty();
+        File.Exists(Path.Combine(directory, "run-1.jsonl.tmp")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AppendRun_keeps_the_previous_run_file_byte_identical_when_the_staged_write_fails()
+    {
+        using var temp = new TempDirectory();
+        var store = CreateStore(temp);
+        var directory = temp.Combine("history");
+        store.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        var runPath = Path.Combine(directory, "run-1.jsonl");
+        var before = File.ReadAllBytes(runPath);
+        var indexBefore = File.ReadAllBytes(Path.Combine(directory, "index.json"));
+        // A directory occupying the staged path makes the write fail; the existing run must survive.
+        Directory.CreateDirectory(runPath + ".tmp");
+
+        store.AppendRun(
+            Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)) with { Entries = [Entry(ActionOutcome.Recycled, 50)] },
+            10);
+
+        File.ReadAllBytes(runPath).Should().Equal(before);
+        File.ReadAllBytes(Path.Combine(directory, "index.json")).Should().Equal(indexBefore);
+        store.LoadRun("run-1")!.Entries.Should().HaveCount(6);
+    }
+
+    [Fact]
     public void AppendRun_prunes_oldest_runs_beyond_retention()
     {
         using var temp = new TempDirectory();

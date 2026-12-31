@@ -115,6 +115,13 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     /// <summary>Icon of the pause action while a cleanup run is active.</summary>
     public SymbolRegular PauseCleanupIcon => IsCleanupPaused ? SymbolRegular.Play24 : SymbolRegular.Pause24;
 
+    /// <summary>
+    /// The persistence the last profile change or view-preference change started off the UI thread: the profile
+    /// editor's own chain joined with the sync coordinator's. Completed when nothing is in flight; callers that
+    /// must observe the result await it.
+    /// </summary>
+    public Task PendingProfileSync => Task.WhenAll(ProfileEditor.PendingProfileSync, _profileSync.PendingProfileSync);
+
     /// <summary>Loads settings, profiles, rules, history and the saved session on the calling thread.</summary>
     public void Initialize() => _startup.Initialize();
 
@@ -141,8 +148,11 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     /// <summary>Stops an active cleanup run after the current item, leaving the remaining marked findings for later.</summary>
     public Task StopCleanupForCloseAsync() => _cleanup.StopForCloseAsync();
 
+    /// <summary>Waits for the queued discovery-session writes to reach the store before the window closes.</summary>
+    public Task FlushSessionSaveAsync() => _session.FlushSessionSaveAsync();
+
     [RelayCommand]
-    private void OpenSettings() => _session.RefreshSettings();
+    private Task OpenSettingsAsync() => _session.RefreshSettingsAsync();
 
     [RelayCommand]
     private void ShowAbout() => _dialogs.ShowAbout();

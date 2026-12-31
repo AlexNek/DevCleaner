@@ -10,7 +10,7 @@ namespace DevCleaner.UI.Test;
 public sealed class HistoryViewModelTests
 {
     [Fact]
-    public void Refresh_loads_runs_newest_first_and_selects_the_first_run_entries()
+    public async Task Refresh_loads_runs_newest_first_and_selects_the_first_run_entries()
     {
         var store = new InMemoryHistoryStore();
         var dialogs = new FakeDialogService();
@@ -34,7 +34,7 @@ public sealed class HistoryViewModelTests
         store.AppendRun(newer, 200);
         var vm = new HistoryViewModel(new HistoryHandler(store, exporter), dialogs);
 
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
 
         vm.Runs.Select(run => run.Run.Id).Should().Equal("r2", "r1");
         vm.SelectedRun.Should().BeSameAs(vm.Runs[0]);
@@ -71,28 +71,29 @@ public sealed class HistoryViewModelTests
     }
 
     [Fact]
-    public void Refresh_preserves_the_selected_run_by_id_and_handles_deleted_runs()
+    public async Task Refresh_preserves_the_selected_run_by_id_and_handles_deleted_runs()
     {
         var store = new InMemoryHistoryStore();
         store.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\a")), 200);
         store.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\b")), 200);
         var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), new FakeDialogService());
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
         vm.SelectedRun = vm.Runs[1];
+        await vm.PendingSelectionLoad;
 
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
         vm.SelectedRun!.Run.Id.Should().Be("r1");
         vm.SelectedEntries.Should().ContainSingle().Which.CandidatePath.Should().Be(@"C:\test\root\a");
 
         store.DeleteRun("r1");
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
 
         vm.Runs.Select(run => run.Run.Id).Should().Equal("r2");
         vm.SelectedRun!.Run.Id.Should().Be("r2");
         vm.SelectedEntries.Should().ContainSingle().Which.CandidatePath.Should().Be(@"C:\test\root\b");
 
         store.Clear();
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
 
         vm.Runs.Should().BeEmpty();
         vm.SelectedRun.Should().BeNull();
@@ -100,15 +101,16 @@ public sealed class HistoryViewModelTests
     }
 
     [Fact]
-    public void Selecting_a_run_loads_entries_and_reports_a_run_missing_from_disk()
+    public async Task Selecting_a_run_loads_entries_and_reports_a_run_missing_from_disk()
     {
         var store = new InMemoryHistoryStore();
         store.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\a")), 200);
         store.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\b")), 200);
         var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), new FakeDialogService());
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
 
         vm.SelectedRun = vm.Runs[1];
+        await vm.PendingSelectionLoad;
         vm.SelectedEntries.Should().ContainSingle().Which.CandidatePath.Should().Be(@"C:\test\root\a");
 
         vm.SelectedRun = null;
@@ -117,28 +119,29 @@ public sealed class HistoryViewModelTests
 
         store.UnloadableRunIds.Add("r1");
         vm.SelectedRun = vm.Runs[1];
+        await vm.PendingSelectionLoad;
 
         vm.SelectedEntries.Should().BeEmpty();
         vm.StatusMessage.Should().Be("Run 'r1' was not found on disk; refresh the list.");
     }
 
     [Fact]
-    public void DeleteSelectedRun_requires_a_selection_and_confirmation()
+    public async Task DeleteSelectedRun_requires_a_selection_and_confirmation()
     {
         var store = new InMemoryHistoryStore();
         var dialogs = new FakeDialogService();
         var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), dialogs);
 
-        vm.DeleteSelectedRunCommand.Execute(null);
+        await vm.DeleteSelectedRunCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Select a history run to delete.");
         dialogs.Confirmations.Should().BeEmpty();
 
         store.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
         store.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
         dialogs.ConfirmResult = false;
 
-        vm.DeleteSelectedRunCommand.Execute(null);
+        await vm.DeleteSelectedRunCommand.ExecuteAsync(null);
 
         var confirmation = dialogs.Confirmations.Should().ContainSingle().Subject;
         confirmation.Title.Should().Be("Delete history run");
@@ -148,7 +151,7 @@ public sealed class HistoryViewModelTests
         vm.StatusMessage.Should().Be("Select a history run to delete.");
 
         dialogs.ConfirmResult = true;
-        vm.DeleteSelectedRunCommand.Execute(null);
+        await vm.DeleteSelectedRunCommand.ExecuteAsync(null);
 
         store.Runs.Select(run => run.Id).Should().Equal("r1");
         vm.Runs.Select(run => run.Run.Id).Should().Equal("r1");
@@ -157,22 +160,22 @@ public sealed class HistoryViewModelTests
     }
 
     [Fact]
-    public void ClearHistory_handles_empty_history_and_honors_confirmation()
+    public async Task ClearHistory_handles_empty_history_and_honors_confirmation()
     {
         var store = new InMemoryHistoryStore();
         var dialogs = new FakeDialogService();
         var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), dialogs);
 
-        vm.ClearHistoryCommand.Execute(null);
+        await vm.ClearHistoryCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("History is already empty.");
         dialogs.Confirmations.Should().BeEmpty();
 
         store.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
         store.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
         dialogs.ConfirmResult = false;
 
-        vm.ClearHistoryCommand.Execute(null);
+        await vm.ClearHistoryCommand.ExecuteAsync(null);
 
         var confirmation = dialogs.Confirmations.Should().ContainSingle().Subject;
         confirmation.Title.Should().Be("Clear history");
@@ -181,7 +184,7 @@ public sealed class HistoryViewModelTests
         store.Runs.Should().HaveCount(2);
 
         dialogs.ConfirmResult = true;
-        vm.ClearHistoryCommand.Execute(null);
+        await vm.ClearHistoryCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Local cleanup history cleared.");
         vm.Runs.Should().BeEmpty();
@@ -191,25 +194,25 @@ public sealed class HistoryViewModelTests
     }
 
     [Fact]
-    public void Export_commands_handle_no_selection_cancel_success_and_failures()
+    public async Task Export_commands_handle_no_selection_cancel_success_and_failures()
     {
         var store = new InMemoryHistoryStore();
         var dialogs = new FakeDialogService();
         var exporter = new FakeReportExporter();
         var vm = new HistoryViewModel(new HistoryHandler(store, exporter), dialogs);
 
-        vm.ExportHtmlCommand.Execute(null);
+        await vm.ExportHtmlCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Select a history run to export.");
-        vm.ExportCsvCommand.Execute(null);
+        await vm.ExportCsvCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Select a history run to export.");
         dialogs.SaveFileRequests.Should().BeEmpty();
 
         store.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
         store.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled)), 200);
-        vm.RefreshCommand.Execute(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
 
         dialogs.SaveFileResults.Enqueue(null);
-        vm.ExportHtmlCommand.Execute(null);
+        await vm.ExportHtmlCommand.ExecuteAsync(null);
         dialogs.SaveFileRequests.Should().HaveCount(1);
         var htmlRequest = dialogs.SaveFileRequests[0];
         htmlRequest.Title.Should().Be("Export HTML report");
@@ -219,7 +222,7 @@ public sealed class HistoryViewModelTests
         vm.StatusMessage.Should().Be("Select a history run to export.");
 
         dialogs.SaveFileResults.Enqueue(@"C:\test\out\report.html");
-        vm.ExportHtmlCommand.Execute(null);
+        await vm.ExportHtmlCommand.ExecuteAsync(null);
         exporter.Exports.Should().ContainSingle();
         exporter.Exports[0].Run.Id.Should().Be("r2");
         exporter.Exports[0].Format.Should().Be(ReportFormat.Html);
@@ -227,7 +230,7 @@ public sealed class HistoryViewModelTests
         vm.StatusMessage.Should().Be(@"Exported run to 'C:\test\out\report.html'.");
 
         dialogs.SaveFileResults.Enqueue(@"C:\test\out\report.csv");
-        vm.ExportCsvCommand.Execute(null);
+        await vm.ExportCsvCommand.ExecuteAsync(null);
         var csvRequest = dialogs.SaveFileRequests.Last();
         csvRequest.Title.Should().Be("Export CSV report");
         csvRequest.DefaultFileName.Should().Be("cleanup-history.csv");
@@ -240,12 +243,12 @@ public sealed class HistoryViewModelTests
 
         exporter.Result = OperationResult.Fail("disk full");
         dialogs.SaveFileResults.Enqueue(@"C:\test\out\fail.csv");
-        vm.ExportCsvCommand.Execute(null);
+        await vm.ExportCsvCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Export failed: disk full");
 
         store.UnloadableRunIds.Add("r2");
         dialogs.SaveFileResults.Enqueue(@"C:\test\out\missing.html");
-        vm.ExportHtmlCommand.Execute(null);
+        await vm.ExportHtmlCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Export failed: Run 'r2' was not found in history.");
         exporter.Exports.Should().HaveCount(3);
     }

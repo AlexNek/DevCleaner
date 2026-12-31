@@ -67,7 +67,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Save()
+    private async Task SaveAsync()
     {
         if (!int.TryParse(AgeThresholdDaysText.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var age) || age < 0)
         {
@@ -96,14 +96,15 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             return;
         }
 
-        _loadedSettings = _settingsHandler.Load() with
+        var latest = await _settingsHandler.LoadAsync().ConfigureAwait(true);
+        _loadedSettings = latest with
         {
             AgeThresholdDays = age,
             DefaultArchiveDirectory = archive,
             HistoryRetentionRuns = retention,
             DiscoverySessionDirectory = sessions,
         };
-        _settingsHandler.Save(_loadedSettings);
+        await _settingsHandler.SaveAsync(_loadedSettings).ConfigureAwait(true);
         StatusMessage = "Settings saved.";
     }
 }

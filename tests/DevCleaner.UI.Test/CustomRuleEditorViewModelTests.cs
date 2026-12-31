@@ -10,9 +10,9 @@ namespace DevCleaner.UI.Test;
 public sealed class CustomRuleEditorViewModelTests
 {
     [Fact]
-    public void Load_populates_rules_selects_the_first_and_shows_fields()
+    public async Task Load_populates_rules_selects_the_first_and_shows_fields()
     {
-        var vm = CreateLoaded();
+        var vm = await CreateLoadedAsync();
 
         vm.Rules.Should().ContainSingle();
         vm.Rules[0].DisplayName.Should().Be("Rule 1");
@@ -31,9 +31,9 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public void Selecting_null_clears_fields_and_HasSelectedRule()
+    public async Task Selecting_null_clears_fields_and_HasSelectedRule()
     {
-        var vm = CreateLoaded();
+        var vm = await CreateLoadedAsync();
 
         vm.SelectedRule = null;
 
@@ -50,22 +50,22 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public void Load_preserves_the_selected_rule_and_falls_back_to_the_first()
+    public async Task Load_preserves_the_selected_rule_and_falls_back_to_the_first()
     {
         var harness = new Harness();
         harness.Rules.CustomRules.Add(Rule("rule-2", "Rule 2", "temp"));
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedRule = vm.Rules[1];
 
-        vm.Load();
+        await vm.LoadAsync();
 
         vm.SelectedRule!.Rule.Id.Should().Be("rule-2");
         vm.Name.Should().Be("Rule 2");
         vm.DirectoryName.Should().Be("temp");
 
         harness.Rules.CustomRules.RemoveAll(rule => rule.Id == "rule-2");
-        vm.Load();
+        await vm.LoadAsync();
 
         vm.SelectedRule!.Rule.Id.Should().Be("rule-1");
         vm.Name.Should().Be("Rule 1");
@@ -73,11 +73,11 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public void NewRule_appends_a_rule_with_defaults_without_saving()
+    public async Task NewRule_appends_a_rule_with_defaults_without_saving()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
 
         vm.NewRuleCommand.Execute(null);
 
@@ -100,21 +100,21 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public void SaveRule_validates_selection_and_rule_shape()
+    public async Task SaveRule_validates_selection_and_rule_shape()
     {
         var empty = new CustomRuleEditorViewModel(
             new RuleAuthoringHandler(InMemoryRuleStore.WithDotnetAndRules()),
             new FakeDialogService());
-        empty.SaveRuleCommand.Execute(null);
+        await empty.SaveRuleCommand.ExecuteAsync(null);
         empty.StatusMessage.Should().Be("Select or create a custom rule to save.");
 
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.Name = "   ";
         vm.DirectoryName = "  ";
         vm.RelativePathPattern = " ";
-        vm.SaveRuleCommand.Execute(null);
+        await vm.SaveRuleCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be(
             "Name is required. A rule must define exactly one of: an exact directory name or a relative-path pattern.");
         harness.Rules.SaveCustomRuleCalls.Should().Be(0);
@@ -122,24 +122,24 @@ public sealed class CustomRuleEditorViewModelTests
         vm.Name = "Rule 1";
         vm.DirectoryName = "cache";
         vm.RelativePathPattern = "**/tmp";
-        vm.SaveRuleCommand.Execute(null);
+        await vm.SaveRuleCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be(
             "A rule must define exactly one of: an exact directory name or a relative-path pattern.");
 
         vm.RelativePathPattern = string.Empty;
         vm.DirectoryName = @"cache\sub";
-        vm.SaveRuleCommand.Execute(null);
+        await vm.SaveRuleCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be(
             @"Directory name 'cache\sub' must be a single directory name without path separators.");
         harness.Rules.SaveCustomRuleCalls.Should().Be(0);
     }
 
     [Fact]
-    public void SaveRule_trims_splits_updates_selection_and_saves()
+    public async Task SaveRule_trims_splits_updates_selection_and_saves()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.Name = "  Cache rule  ";
         vm.Description = "  Removes cache.  ";
         vm.DirectoryName = "  cache  ";
@@ -150,7 +150,7 @@ public sealed class CustomRuleEditorViewModelTests
         vm.ExcludedPathsText = @"C:\test\root\app, src/*";
         vm.Warning = "  Warning text.  ";
 
-        vm.SaveRuleCommand.Execute(null);
+        await vm.SaveRuleCommand.ExecuteAsync(null);
 
         harness.Rules.SaveCustomRuleCalls.Should().Be(1);
         var saved = harness.Rules.SavedRules.Should().ContainSingle().Subject;
@@ -175,7 +175,7 @@ public sealed class CustomRuleEditorViewModelTests
         vm.Name = "Pattern rule";
         vm.DirectoryName = "  ";
         vm.RelativePathPattern = "  **/tmp  ";
-        vm.SaveRuleCommand.Execute(null);
+        await vm.SaveRuleCommand.ExecuteAsync(null);
 
         harness.Rules.SaveCustomRuleCalls.Should().Be(2);
         var patternRule = harness.Rules.SavedRules[1];
@@ -192,15 +192,15 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public void DeleteRule_confirms_deletes_and_selects_the_remaining_rule()
+    public async Task DeleteRule_confirms_deletes_and_selects_the_remaining_rule()
     {
         var harness = new Harness();
         harness.Rules.CustomRules.Add(Rule("rule-2", "Rule 2", "temp"));
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         harness.Dialogs.ConfirmResult = false;
 
-        vm.DeleteRuleCommand.Execute(null);
+        await vm.DeleteRuleCommand.ExecuteAsync(null);
 
         harness.Dialogs.Confirmations.Should().ContainSingle();
         harness.Dialogs.Confirmations[0].Title.Should().Be("Delete custom rule");
@@ -209,7 +209,7 @@ public sealed class CustomRuleEditorViewModelTests
         harness.Rules.DeletedRules.Should().BeEmpty();
 
         harness.Dialogs.ConfirmResult = true;
-        vm.DeleteRuleCommand.Execute(null);
+        await vm.DeleteRuleCommand.ExecuteAsync(null);
 
         harness.Rules.DeletedRules.Should().Equal("rule-1");
         vm.Rules.Should().ContainSingle();
@@ -219,7 +219,7 @@ public sealed class CustomRuleEditorViewModelTests
         vm.StatusMessage.Should().Be("Deleted custom rule 'Rule 1'.");
         harness.Rules.CustomRules.Select(rule => rule.Id).Should().Equal("rule-2");
 
-        vm.DeleteRuleCommand.Execute(null);
+        await vm.DeleteRuleCommand.ExecuteAsync(null);
 
         vm.Rules.Should().BeEmpty();
         vm.SelectedRule.Should().BeNull();
@@ -229,7 +229,7 @@ public sealed class CustomRuleEditorViewModelTests
         harness.Rules.DeletedRules.Should().Equal("rule-1", "rule-2");
         harness.Rules.CustomRules.Should().BeEmpty();
 
-        vm.DeleteRuleCommand.Execute(null);
+        await vm.DeleteRuleCommand.ExecuteAsync(null);
         harness.Dialogs.Confirmations.Should().HaveCount(3);
         vm.StatusMessage.Should().Be("Deleted custom rule 'Rule 2'.");
     }
@@ -244,12 +244,12 @@ public sealed class CustomRuleEditorViewModelTests
         };
     }
 
-    private static CustomRuleEditorViewModel CreateLoaded()
+    private static async Task<CustomRuleEditorViewModel> CreateLoadedAsync()
     {
         var vm = new CustomRuleEditorViewModel(
             new RuleAuthoringHandler(InMemoryRuleStore.WithDotnetAndRules()),
             new FakeDialogService());
-        vm.Load();
+        await vm.LoadAsync();
         return vm;
     }
 

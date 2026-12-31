@@ -18,10 +18,14 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     private readonly ProfileCatalog _catalog;
     private readonly ProfileRootOps _rootOps;
 
-    public ProfileEditorViewModel(ProfileHandler profileHandler, RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
+    public ProfileEditorViewModel(
+        ProfileHandler profileHandler,
+        RuleAuthoringHandler ruleAuthoring,
+        IDialogService dialogs,
+        ISessionSaveQueue sessionSaveQueue)
     {
         _dialogs = dialogs;
-        _catalog = new ProfileCatalog(this, profileHandler, ruleAuthoring, dialogs);
+        _catalog = new ProfileCatalog(this, profileHandler, ruleAuthoring, dialogs, sessionSaveQueue);
         _rootOps = new ProfileRootOps(this, dialogs);
         Fields.AgeThresholdChanged += () => AgeThresholdChanged?.Invoke();
     }
@@ -35,6 +39,15 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     /// <summary>Raised after the dialog save persists the profile so the editor window can close.</summary>
     public event Action? CloseRequested;
 
+    /// <summary>
+    /// Set by the profile-sync coordinator: returns the off-thread work its active-profile handler started, so a
+    /// profile change raised from the catalog's async chain is folded into <see cref="PendingProfileSync"/>.
+    /// </summary>
+    internal Func<Task>? PendingProfileSyncObserver { get; set; }
+
+    /// <summary>The in-flight profile load, selection-change or command persistence; completed when idle.</summary>
+    public Task PendingProfileSync => _catalog.PendingProfileSync;
+
     /// <summary>Editable fields of the selected profile.</summary>
     public ProfileFieldsViewModel Fields { get; } = new();
 
@@ -45,8 +58,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
 
     partial void OnSelectedProfileChanged(Profile? value) => _catalog.HandleSelectedProfileChanged(value);
 
-    /// <summary>Loads templates, rules and profiles and selects the last active profile.</summary>
-    public void Initialize(UserSettings settings) => _catalog.Initialize(settings);
+    /// <summary>Loads templates, rules and profiles off the UI thread and selects the last active profile.</summary>
+    public Task InitializeAsync(UserSettings settings) => _catalog.InitializeAsync(settings);
 
     /// <summary>Applies preloaded templates, rules and profiles and selects the last active profile.</summary>
     public void Initialize(
@@ -55,8 +68,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         IReadOnlyList<CustomRule> customRules,
         IReadOnlyList<Profile> profiles) => _catalog.Initialize(settings, templates, customRules, profiles);
 
-    /// <summary>Reloads templates and custom rules after the settings window changed them.</summary>
-    public void RefreshRules() => _catalog.RefreshRules();
+    /// <summary>Reloads templates and custom rules off the UI thread after the settings window changed them.</summary>
+    public Task RefreshRulesAsync() => _catalog.RefreshRulesAsync();
 
     /// <summary>Builds the profile from the current editor fields, or null when none is selected.</summary>
     public Profile? CurrentProfile() => _catalog.CurrentProfile();
@@ -64,8 +77,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     /// <summary>Parses the age threshold in days; null means use the settings default.</summary>
     public int? ParseAgeThresholdDays() => Fields.ParseAgeThresholdDays();
 
-    /// <summary>Persists the current profile and returns the saved record.</summary>
-    public Profile? SaveCurrent() => _catalog.SaveCurrent();
+    /// <summary>Persists the current profile off the UI thread and returns the saved record.</summary>
+    public Task<Profile?> SaveCurrentAsync() => _catalog.SaveCurrentAsync();
 
     /// <summary>Adopts a profile persisted by another workflow (for example an added exclusion).</summary>
     public void ApplyExternalProfile(Profile profile) => _catalog.ApplyExternalProfile(profile);
@@ -73,10 +86,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     internal void RaiseActiveProfileChanged(Profile? profile) => ActiveProfileChanged?.Invoke(profile);
 
     [RelayCommand]
-    private void AddRoot() => _rootOps.AddRoot();
+    private async Task AddRootAsync() => await _rootOps.AddRootAsync().ConfigureAwait(true);
 
     [RelayCommand]
-    private void RemoveRoot(RootItemViewModel? root) => _rootOps.RemoveRoot(root);
+    private async Task RemoveRootAsync(RootItemViewModel? root) => await _rootOps.RemoveRootAsync(root).ConfigureAwait(true);
 
     [RelayCommand]
     private void BrowseArchive() => _rootOps.BrowseArchive();
@@ -94,17 +107,17 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SaveProfile()
+    private async Task SaveProfileAsync()
     {
-        if (_catalog.SaveCurrent() is not null)
+        if (await _catalog.SaveCurrentAsync().ConfigureAwait(true) is not null)
         {
             CloseRequested?.Invoke();
         }
     }
 
     [RelayCommand]
-    private void NewProfile() => _catalog.NewProfile();
+    private Task NewProfileAsync() => _catalog.NewProfileAsync();
 
     [RelayCommand]
-    private void DeleteProfile() => _catalog.DeleteProfile();
+    private Task DeleteProfileAsync() => _catalog.DeleteProfileAsync();
 }

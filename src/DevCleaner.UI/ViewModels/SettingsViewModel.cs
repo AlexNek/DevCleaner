@@ -26,11 +26,11 @@ public sealed class SettingsViewModel
     public CustomRuleEditorViewModel CustomRules { get; }
 
     /// <summary>Loads settings, built-in template visibility, templates and custom rules into the editors.</summary>
-    public void Load(UserSettings settings)
+    public async Task LoadAsync(UserSettings settings)
     {
         General.Load(settings);
-        Visibility.Load(settings);
-        Templates.Load();
-        CustomRules.Load();
+        await Visibility.LoadAsync(settings).ConfigureAwait(true);
+        await Templates.LoadAsync().ConfigureAwait(true);
+        await CustomRules.LoadAsync().ConfigureAwait(true);
     }
 }

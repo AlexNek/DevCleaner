@@ -13,6 +13,7 @@ namespace DevCleaner.UI.Services;
 public sealed class SessionRestoreCoordinator(
     SettingsHandler settingsHandler,
     ScanSessionHandler sessionHandler,
+    ISessionSaveQueue sessionSaveQueue,
     ProfileEditorViewModel profileEditor,
     FindingsViewModel findings,
     ScanWarningsViewModel warnings,
@@ -44,21 +45,23 @@ public sealed class SessionRestoreCoordinator(
     }
 
     /// <summary>Reloads settings from disk after the settings window closes, refreshing rules and findings.</summary>
-    public void RefreshSettings()
+    public async Task RefreshSettingsAsync()
     {
-        settingsViewModel.Load(_settings);
+        await settingsViewModel.LoadAsync(_settings).ConfigureAwait(true);
         dialogs.ShowSettings(settingsViewModel);
-        _settings = settingsHandler.Load();
-        profileEditor.RefreshRules();
+        _settings = await settingsHandler.LoadAsync().ConfigureAwait(true);
+        await profileEditor.RefreshRulesAsync().ConfigureAwait(true);
         findings.RefreshStale();
         Save();
         progress.StatusText = "Settings reloaded.";
     }
 
     /// <summary>Resets the saved session for a fresh scan of this profile and starts a new generation.</summary>
-    public void BeginSessionFor(Profile profile)
+    public async Task BeginSessionForAsync(Profile profile)
     {
-        sessionHandler.Delete(profile.Id);
+        // A snapshot queued by an earlier decision must not land after the delete and re-show the previous run.
+        await sessionSaveQueue.VoidAsync(profile.Id).ConfigureAwait(true);
+        await sessionHandler.DeleteAsync(profile.Id).ConfigureAwait(true);
         _sessionProfileId = profile.Id;
         _sessionRestored = false;
         _sessionGeneration++;
@@ -67,29 +70,50 @@ public sealed class SessionRestoreCoordinator(
     /// <summary>Records the scan duration carried into the next session save.</summary>
     public void RecordElapsed(TimeSpan elapsed) => _sessionElapsed = elapsed;
 
-    /// <summary>Persists the current findings and warnings for the profile the session belongs to.</summary>
+    /// <summary>Hands the current findings and warnings to the save queue for the profile the session belongs to.</summary>
     public void Save()
     {
         var profile = profileEditor.SelectedProfile;
         if (profile is null || !string.Equals(_sessionProfileId, profile.Id, StringComparison.OrdinalIgnoreCase)) return;
 
-        sessionHandler.Save(
+        sessionSaveQueue.Schedule(
             profile.Id,
-            findings.GetFindings(),
-            warnings.RootWarnings.ToList(),
-            warnings.ScanWarnings.ToList(),
-            _sessionElapsed,
-            _cleanup.PausedForLater);
+            new SessionSnapshot(
+                findings.GetFindings(),
+                warnings.RootWarnings.ToList(),
+                warnings.ScanWarnings.ToList(),
+                _sessionElapsed,
+                _cleanup.PausedForLater));
     }
 
-    /// <summary>Loads and applies the saved discovery session for a profile; false when none exists.</summary>
-    public bool RestoreSession(Profile? profile)
+    /// <summary>Awaits the queue so every scheduled session write has reached the store before the window closes.</summary>
+    public Task FlushSessionSaveAsync() => sessionSaveQueue.FlushAsync();
+
+    /// <summary>
+    /// Loads and applies the saved discovery session for a profile on the calling thread. Used only by the
+    /// retained synchronous startup pair (<see cref="StartupCoordinator.Initialize"/>), which cannot await.
+    /// </summary>
+    public bool RestoreSessionForStartup(Profile? profile)
     {
         _sessionRestored = false;
         _sessionElapsed = TimeSpan.Zero;
         if (profile is null) return false;
         _sessionProfileId = profile.Id;
         return ApplyRestoredSession(sessionHandler.Load(profile.Id));
+    }
+
+    /// <summary>Loads and applies the saved session off the calling thread; false when none exists or a newer run started.</summary>
+    public async Task<bool> RestoreSessionAsync(Profile? profile)
+    {
+        _sessionRestored = false;
+        _sessionElapsed = TimeSpan.Zero;
+        if (profile is null) return false;
+        _sessionProfileId = profile.Id;
+        var generation = _sessionGeneration;
+        var restored = await sessionHandler.LoadAsync(profile.Id).ConfigureAwait(true);
+        if (generation != _sessionGeneration) return false;
+
+        return ApplyRestoredSession(restored);
     }
 
     private bool ApplyRestoredSession(RestoredScanSession? restored)
@@ -139,9 +163,13 @@ public sealed class SessionRestoreCoordinator(
         {
             _suppressSessionRestore = false;
         }
-
-        history.Refresh();
     }
+
+    /// <summary>Loads the history list on the calling thread; used only by the retained synchronous startup pair.</summary>
+    public void RefreshHistoryForStartup() => history.RefreshForStartup();
+
+    /// <summary>Loads the history list off the calling thread.</summary>
+    public Task RefreshHistoryAsync() => history.RefreshAsync();
 
     /// <summary>Loads the selected profile's session off the UI thread and applies it while the generation still matches.</summary>
     public async Task RestoreStartupSessionAsync()
@@ -153,7 +181,7 @@ public sealed class SessionRestoreCoordinator(
         _sessionElapsed = TimeSpan.Zero;
         _sessionProfileId = profile.Id;
         var generation = _sessionGeneration;
-        var restored = await Task.Run(() => sessionHandler.Load(profile.Id)).ConfigureAwait(true);
+        var restored = await sessionHandler.LoadAsync(profile.Id).ConfigureAwait(true);
         if (generation != _sessionGeneration) return;
 
         ApplyRestoredSession(restored);
@@ -165,15 +193,15 @@ public sealed class SessionRestoreCoordinator(
         if (!_sessionRestored) progress.StatusText = "Configure roots and templates, then run Scan.";
     }
 
-    /// <summary>Persists the charts/table view choice when it differs from the stored setting.</summary>
-    public void PersistShowFindingsCharts(bool show)
+    /// <summary>Persists the charts/table view choice off the calling thread when it differs from the stored setting.</summary>
+    public async Task PersistShowFindingsChartsAsync(bool show)
     {
         _settings = _settings with { ShowFindingsCharts = show };
-        settingsHandler.Save(_settings);
+        await settingsHandler.SaveAsync(_settings).ConfigureAwait(true);
     }
 
-    /// <summary>Persists a changed active profile and bumps the session generation; false when nothing changed.</summary>
-    public bool SwitchActiveProfile(Profile? profile)
+    /// <summary>Persists a changed active profile off the calling thread and bumps the session generation; false when nothing changed.</summary>
+    public async Task<bool> SwitchActiveProfileAsync(Profile? profile)
     {
         if (profile is null || string.Equals(_settings.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
         {
@@ -181,7 +209,7 @@ public sealed class SessionRestoreCoordinator(
         }
 
         _settings = _settings with { ActiveProfileId = profile.Id };
-        settingsHandler.Save(_settings);
+        await settingsHandler.SaveAsync(_settings).ConfigureAwait(true);
         _sessionGeneration++;
         return true;
     }

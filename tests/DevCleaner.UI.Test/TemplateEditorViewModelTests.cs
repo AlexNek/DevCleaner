@@ -10,9 +10,9 @@ namespace DevCleaner.UI.Test;
 public sealed class TemplateEditorViewModelTests
 {
     [Fact]
-    public void Load_populates_templates_selects_the_first_and_shows_built_in_fields()
+    public async Task Load_populates_templates_selects_the_first_and_shows_built_in_fields()
     {
-        var vm = CreateLoaded();
+        var vm = await CreateLoadedAsync();
 
         vm.Templates.Select(item => item.DisplayName).Should()
             .Equal(".NET / C# (built-in)", "JavaScript / TypeScript (built-in)", "My cache (user)");
@@ -34,9 +34,9 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void Selecting_templates_updates_fields_and_editability()
+    public async Task Selecting_templates_updates_fields_and_editability()
     {
-        var vm = CreateLoaded();
+        var vm = await CreateLoadedAsync();
 
         vm.SelectedTemplate = vm.Templates[1];
 
@@ -75,19 +75,19 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void Load_preserves_the_selected_template_and_falls_back_to_the_first()
+    public async Task Load_preserves_the_selected_template_and_falls_back_to_the_first()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedTemplate = vm.Templates[2];
 
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedTemplate!.Template.Id.Should().Be("user-a");
         vm.Name.Should().Be("My cache");
 
         harness.Rules.UserTemplates.Clear();
-        vm.Load();
+        await vm.LoadAsync();
 
         vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
         vm.Name.Should().Be(".NET / C#");
@@ -95,11 +95,11 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void NewTemplate_appends_an_editable_template_with_defaults_without_saving()
+    public async Task NewTemplate_appends_an_editable_template_with_defaults_without_saving()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
 
         vm.NewTemplateCommand.Execute(null);
 
@@ -124,11 +124,11 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void DuplicateTemplate_requires_a_selection_and_creates_an_editable_copy()
+    public async Task DuplicateTemplate_requires_a_selection_and_creates_an_editable_copy()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedTemplate = null;
 
         vm.DuplicateTemplateCommand.Execute(null);
@@ -157,25 +157,25 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void SaveTemplate_handles_missing_selection_built_ins_and_validation_errors()
+    public async Task SaveTemplate_handles_missing_selection_built_ins_and_validation_errors()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedTemplate = null;
-        vm.SaveTemplateCommand.Execute(null);
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Select a template to save.");
         harness.Rules.SaveUserTemplateCalls.Should().Be(0);
 
         vm.SelectedTemplate = vm.Templates[0];
-        vm.SaveTemplateCommand.Execute(null);
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Built-in templates are read-only; duplicate it into a user template first.");
         harness.Rules.SaveUserTemplateCalls.Should().Be(0);
 
         vm.SelectedTemplate = vm.Templates[2];
         vm.Name = "   ";
         vm.CandidateDirectoryNamesText = "  , ; ";
-        vm.SaveTemplateCommand.Execute(null);
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Name is required. A template needs at least one candidate directory name.");
         harness.Rules.SaveUserTemplateCalls.Should().Be(0);
@@ -183,11 +183,11 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void SaveTemplate_trims_splits_updates_the_list_and_saves()
+    public async Task SaveTemplate_trims_splits_updates_the_list_and_saves()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.SelectedTemplate = vm.Templates[2];
         vm.Name = "  My cache  ";
         vm.Description = "  Cache dirs.  ";
@@ -203,7 +203,7 @@ public sealed class TemplateEditorViewModelTests
         vm.IsGeneratedOutput = true;
         vm.RequiresOutputEvidence = true;
 
-        vm.SaveTemplateCommand.Execute(null);
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
 
         harness.Rules.SaveUserTemplateCalls.Should().Be(1);
         var saved = harness.Rules.SavedTemplates.Should().ContainSingle().Subject;
@@ -232,16 +232,16 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void SaveTemplate_appends_a_new_user_template()
+    public async Task SaveTemplate_appends_a_new_user_template()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
         vm.NewTemplateCommand.Execute(null);
         vm.Name = "Assets";
         vm.CandidateDirectoryNamesText = "assets";
 
-        vm.SaveTemplateCommand.Execute(null);
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
 
         harness.Rules.SaveUserTemplateCalls.Should().Be(1);
         var saved = harness.Rules.SavedTemplates.Should().ContainSingle().Subject;
@@ -254,13 +254,13 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public void DeleteTemplate_protects_built_ins_and_deletes_user_templates_after_confirmation()
+    public async Task DeleteTemplate_protects_built_ins_and_deletes_user_templates_after_confirmation()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
-        vm.Load();
+        await vm.LoadAsync();
 
-        vm.DeleteTemplateCommand.Execute(null);
+        await vm.DeleteTemplateCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Built-in templates cannot be deleted.");
         harness.Dialogs.Confirmations.Should().BeEmpty();
@@ -268,7 +268,7 @@ public sealed class TemplateEditorViewModelTests
 
         vm.SelectedTemplate = vm.Templates[2];
         harness.Dialogs.ConfirmResult = false;
-        vm.DeleteTemplateCommand.Execute(null);
+        await vm.DeleteTemplateCommand.ExecuteAsync(null);
 
         harness.Dialogs.Confirmations.Should().ContainSingle();
         harness.Dialogs.Confirmations[0].Title.Should().Be("Delete template");
@@ -277,12 +277,12 @@ public sealed class TemplateEditorViewModelTests
         harness.Rules.DeletedTemplates.Should().BeEmpty();
 
         vm.SelectedTemplate = null;
-        vm.DeleteTemplateCommand.Execute(null);
+        await vm.DeleteTemplateCommand.ExecuteAsync(null);
         harness.Dialogs.Confirmations.Should().ContainSingle();
 
         harness.Dialogs.ConfirmResult = true;
         vm.SelectedTemplate = vm.Templates[2];
-        vm.DeleteTemplateCommand.Execute(null);
+        await vm.DeleteTemplateCommand.ExecuteAsync(null);
 
         harness.Rules.DeletedTemplates.Should().Equal("user-a");
         vm.Templates.Should().HaveCount(2);
@@ -293,12 +293,12 @@ public sealed class TemplateEditorViewModelTests
         harness.Rules.UserTemplates.Should().BeEmpty();
     }
 
-    private static TemplateEditorViewModel CreateLoaded()
+    private static async Task<TemplateEditorViewModel> CreateLoadedAsync()
     {
         var vm = new TemplateEditorViewModel(
             new RuleAuthoringHandler(InMemoryRuleStore.WithDotnetAndRules()),
             new FakeDialogService());
-        vm.Load();
+        await vm.LoadAsync();
         return vm;
     }
 

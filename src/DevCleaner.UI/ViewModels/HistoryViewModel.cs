@@ -32,18 +32,35 @@ public sealed partial class HistoryViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = string.Empty;
 
+    /// <summary>The in-flight load of the selected run's entries; completed when nothing is loading.</summary>
+    public Task PendingSelectionLoad { get; private set; } = Task.CompletedTask;
+
     partial void OnSelectedRunChanged(HistoryRunViewModel? value)
     {
-        LoadSelectedEntries(value);
+        SelectedEntries.Clear();
+        PendingSelectionLoad = LoadSelectedEntriesAsync(value);
     }
 
-    /// <summary>Reloads the run index from the history store.</summary>
+    /// <summary>
+    /// Reloads the run index on the calling thread. Reached only through the retained synchronous startup pair
+    /// (plan D3); every other caller uses <see cref="RefreshAsync"/>.
+    /// </summary>
+    public void RefreshForStartup() => ApplyRuns(_historyHandler.LoadRuns());
+
+    /// <summary>Reloads the run index from the history store off the calling thread.</summary>
     [RelayCommand]
-    public void Refresh()
+    public async Task RefreshAsync()
+    {
+        var runs = await _historyHandler.LoadRunsAsync().ConfigureAwait(true);
+        ApplyRuns(runs);
+        await PendingSelectionLoad.ConfigureAwait(true);
+    }
+
+    private void ApplyRuns(IReadOnlyList<HistoryRunSummary> runs)
     {
         var selectedId = SelectedRun?.Run.Id;
         Runs.Clear();
-        foreach (var run in _historyHandler.LoadRuns())
+        foreach (var run in runs)
         {
             Runs.Add(new HistoryRunViewModel(run));
         }
@@ -57,7 +74,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DeleteSelectedRun()
+    private async Task DeleteSelectedRunAsync()
     {
         if (SelectedRun is null)
         {
@@ -71,13 +88,13 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
-        _historyHandler.DeleteRun(runId);
+        await _historyHandler.DeleteRunAsync(runId).ConfigureAwait(true);
         StatusMessage = $"Deleted history run '{runId}'.";
-        Refresh();
+        await RefreshAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
-    private void ClearHistory()
+    private async Task ClearHistoryAsync()
     {
         if (Runs.Count == 0)
         {
@@ -90,24 +107,20 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
-        _historyHandler.Clear();
+        await _historyHandler.ClearAsync().ConfigureAwait(true);
         StatusMessage = "Local cleanup history cleared.";
-        Refresh();
+        await RefreshAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
-    private void ExportHtml()
-    {
-        Export(ReportFormat.Html, "Export HTML report", "cleanup-history.html", "HTML report (*.html)|*.html");
-    }
+    private Task ExportHtmlAsync()
+        => ExportAsync(ReportFormat.Html, "Export HTML report", "cleanup-history.html", "HTML report (*.html)|*.html");
 
     [RelayCommand]
-    private void ExportCsv()
-    {
-        Export(ReportFormat.Csv, "Export CSV report", "cleanup-history.csv", "CSV report (*.csv)|*.csv");
-    }
+    private Task ExportCsvAsync()
+        => ExportAsync(ReportFormat.Csv, "Export CSV report", "cleanup-history.csv", "CSV report (*.csv)|*.csv");
 
-    private void Export(ReportFormat format, string title, string defaultFileName, string filter)
+    private async Task ExportAsync(ReportFormat format, string title, string defaultFileName, string filter)
     {
         if (SelectedRun is null)
         {
@@ -121,24 +134,30 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
-        var result = _historyHandler.ExportRun(SelectedRun.Run.Id, format, destination);
+        var runId = SelectedRun.Run.Id;
+        var result = await _historyHandler.ExportRunAsync(runId, format, destination).ConfigureAwait(true);
         StatusMessage = result.Success
             ? $"Exported run to '{destination}'."
             : $"Export failed: {result.Error}";
     }
 
-    private void LoadSelectedEntries(HistoryRunViewModel? value)
+    private async Task LoadSelectedEntriesAsync(HistoryRunViewModel? value)
     {
-        SelectedEntries.Clear();
         if (value is null)
         {
             return;
         }
 
-        var run = _historyHandler.LoadRun(value.Run.Id);
+        var runId = value.Run.Id;
+        var run = await _historyHandler.LoadRunAsync(runId).ConfigureAwait(true);
+        if (!ReferenceEquals(SelectedRun, value))
+        {
+            return;
+        }
+
         if (run is null)
         {
-            StatusMessage = $"Run '{value.Run.Id}' was not found on disk; refresh the list.";
+            StatusMessage = $"Run '{runId}' was not found on disk; refresh the list.";
             return;
         }
 

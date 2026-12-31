@@ -65,38 +65,38 @@ public sealed class GeneralSettingsViewModelTests
     }
 
     [Fact]
-    public void Save_validates_age_retention_and_archive_before_persisting()
+    public async Task Save_validates_age_retention_and_archive_before_persisting()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
         vm.Load(new UserSettings { AgeThresholdDays = 30, HistoryRetentionRuns = 50, DefaultArchiveDirectory = null });
         vm.AgeThresholdDaysText = "abc";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Age threshold must be a whole number of days (0 disables staleness).");
 
         vm.AgeThresholdDaysText = "-1";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("Age threshold must be a whole number of days (0 disables staleness).");
 
         vm.AgeThresholdDaysText = "0";
         vm.HistoryRetentionRunsText = "0";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("History retention must be at least 1 run.");
 
         vm.HistoryRetentionRunsText = "abc";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("History retention must be at least 1 run.");
 
         vm.HistoryRetentionRunsText = "10";
         vm.DefaultArchiveDirectory = "relative\\archive";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Default archive directory must be an absolute path.");
         harness.SettingsStore.SaveCalls.Should().Be(0);
     }
 
     [Fact]
-    public void Save_persists_the_updated_settings_and_normalizes_the_archive_directory()
+    public async Task Save_persists_the_updated_settings_and_normalizes_the_archive_directory()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
@@ -114,7 +114,7 @@ public sealed class GeneralSettingsViewModelTests
         vm.DefaultArchiveDirectory = " c:/test/archive ";
         vm.HistoryRetentionRunsText = " 25 ";
 
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.AgeThresholdDays.Should().Be(45);
@@ -128,7 +128,7 @@ public sealed class GeneralSettingsViewModelTests
         vm.AgeThresholdDaysText = "0";
         vm.HistoryRetentionRunsText = "10";
 
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(2);
         harness.SettingsStore.Settings.AgeThresholdDays.Should().Be(0);
@@ -164,27 +164,27 @@ public sealed class GeneralSettingsViewModelTests
     }
 
     [Fact]
-    public void Save_validates_and_persists_the_discovery_session_directory()
+    public async Task Save_validates_and_persists_the_discovery_session_directory()
     {
         var harness = new Harness();
         var vm = harness.ViewModel;
         vm.Load(new UserSettings { AgeThresholdDays = 30, HistoryRetentionRuns = 50 });
         vm.DiscoverySessionDirectory = "relative\\sessions";
 
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Discovery session directory must be an absolute path.");
         harness.SettingsStore.SaveCalls.Should().Be(0);
 
         vm.DiscoverySessionDirectory = " d:/test/sessions ";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.DiscoverySessionDirectory.Should().Be(@"d:\test\sessions");
         vm.StatusMessage.Should().Be("Settings saved.");
 
         vm.DiscoverySessionDirectory = "   ";
-        vm.SaveCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(2);
         harness.SettingsStore.Settings.DiscoverySessionDirectory.Should().BeNull();

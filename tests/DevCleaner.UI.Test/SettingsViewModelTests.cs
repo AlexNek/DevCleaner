@@ -10,7 +10,7 @@ namespace DevCleaner.UI.Test;
 public sealed class SettingsViewModelTests
 {
     [Fact]
-    public void Load_forwards_to_general_visibility_templates_and_custom_rules()
+    public async Task Load_forwards_to_general_visibility_templates_and_custom_rules()
     {
         var rules = InMemoryRuleStore.WithDotnetAndRules();
         var settingsStore = new InMemorySettingsStore();
@@ -23,7 +23,7 @@ public sealed class SettingsViewModelTests
         var customRules = new CustomRuleEditorViewModel(ruleAuthoring, dialogs);
         var vm = new SettingsViewModel(general, visibility, templates, customRules);
 
-        vm.Load(new UserSettings
+        await vm.LoadAsync(new UserSettings
         {
             AgeThresholdDays = 30,
             DefaultArchiveDirectory = @"D:\test\archive",

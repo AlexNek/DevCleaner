@@ -52,6 +52,7 @@ public sealed class MainViewModelTests
     {
         var harness = new MainHarness();
         await harness.Main.ScanCommand.ExecuteAsync(null);
+        await harness.FlushAsync();
 
         var main = harness.CreateMain(initialize: false);
 
@@ -539,6 +540,7 @@ public sealed class MainViewModelTests
             $"Cleanup paused: 1 recycled, 0 archived, 0 permanently deleted, 0 skipped, 0 failed; "
             + $"100 B processed. Remaining marked findings stay ready for a later run. Run '{run.Id}' recorded in local history.");
 
+        await harness.FlushAsync();
         var saved = harness.Sessions.Load("p1")!;
         saved.CleanupPausedForLater.Should().BeTrue();
         saved.Findings.Single(f => f.Path == @"C:\test\root\app\bin").Status.Should().Be(FindingStatus.Recycled);
@@ -568,6 +570,7 @@ public sealed class MainViewModelTests
             "Cleanup complete: 1 recycled, 0 archived, 0 permanently deleted, 0 skipped, 0 failed, 0 cancelled;");
         reopened.Findings.ActionableCount.Should().Be(0);
         reopened.CleanupCommandText.Should().Be("Clean up marked…");
+        await harness.FlushAsync();
         harness.Sessions.Load("p1")!.CleanupPausedForLater.Should().BeFalse();
     }
 
@@ -749,7 +752,7 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void OpenSettings_reloads_settings_rules_and_refreshes_stale_visibility()
+    public async Task OpenSettings_reloads_settings_rules_and_refreshes_stale_visibility()
     {
         var harness = new MainHarness();
         var main = harness.Main;
@@ -775,7 +778,7 @@ public sealed class MainViewModelTests
         main.Findings.VisibleFindings.Should().ContainSingle();
         main.EffectiveAgeThresholdDays.Should().Be(30);
 
-        harness.Dialogs.OnShowSettings = settings =>
+        harness.Dialogs.OnShowSettings = async settings =>
         {
             settings.Templates.Templates.Should().HaveCount(3);
             settings.CustomRules.Rules.Should().ContainSingle();
@@ -794,10 +797,10 @@ public sealed class MainViewModelTests
                 DirectoryName = "temp",
             });
             settings.General.AgeThresholdDaysText = "365";
-            settings.General.SaveCommand.Execute(null);
+            await settings.General.SaveCommand.ExecuteAsync(null);
         };
 
-        main.OpenSettingsCommand.Execute(null);
+        await main.OpenSettingsCommand.ExecuteAsync(null);
 
         harness.Dialogs.SettingsWindows.Should().ContainSingle();
         harness.SettingsStore.SaveCalls.Should().Be(1);
@@ -813,30 +816,30 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void OpenSettings_persists_hidden_built_in_templates_without_listing_them_for_roots()
+    public async Task OpenSettings_persists_hidden_built_in_templates_without_listing_them_for_roots()
     {
         var harness = new MainHarness();
         var main = harness.Main;
         main.ProfileEditor.Fields.Roots[0].Templates.Select(toggle => toggle.TemplateId).Should().Equal("user-a");
 
-        harness.Dialogs.OnShowSettings = settings =>
+        harness.Dialogs.OnShowSettings = async settings =>
         {
             settings.Visibility.Templates.Single(item => item.TemplateId == "javascript-typescript").IsVisible = false;
-            settings.Visibility.SaveCommand.Execute(null);
+            await settings.Visibility.SaveCommand.ExecuteAsync(null);
         };
 
-        main.OpenSettingsCommand.Execute(null);
+        await main.OpenSettingsCommand.ExecuteAsync(null);
 
         harness.SettingsStore.Settings.HiddenBuiltInTemplateIds.Should().Equal("javascript-typescript");
         main.ProfileEditor.Fields.Roots[0].Templates.Select(toggle => toggle.TemplateId).Should().Equal("user-a");
 
-        harness.Dialogs.OnShowSettings = settings =>
+        harness.Dialogs.OnShowSettings = async settings =>
         {
             settings.Visibility.ShowAllCommand.Execute(null);
-            settings.Visibility.SaveCommand.Execute(null);
+            await settings.Visibility.SaveCommand.ExecuteAsync(null);
         };
 
-        main.OpenSettingsCommand.Execute(null);
+        await main.OpenSettingsCommand.ExecuteAsync(null);
 
         harness.SettingsStore.Settings.HiddenBuiltInTemplateIds.Should().BeEmpty();
         main.ProfileEditor.Fields.Roots[0].Templates.Select(toggle => toggle.TemplateId).Should().Equal("user-a");
@@ -848,6 +851,7 @@ public sealed class MainViewModelTests
         var harness = new MainHarness();
         await harness.Main.ScanCommand.ExecuteAsync(null);
         harness.Main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        await harness.FlushAsync();
 
         harness.Sessions.Load("p1").Should().NotBeNull();
         var saved = harness.Sessions.Load("p1")!;
@@ -863,6 +867,34 @@ public sealed class MainViewModelTests
         row.SizeText.Should().Be("100 B");
         reopened.Progress.StatusText.Should().StartWith("Restored discovery session from ");
         reopened.Progress.StatusText.Should().EndWith("1 findings, 1 eligible. Run Scan to refresh.");
+    }
+
+    [Fact]
+    public async Task The_flush_leaves_the_latest_decision_in_the_store_for_a_reopened_window()
+    {
+        var harness = new MainHarness();
+        await harness.Main.ScanCommand.ExecuteAsync(null);
+        harness.Main.Findings.VisibleFindings[0].Decision = CleanupDecision.Archive;
+        harness.Main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+
+        await harness.FlushAsync();
+
+        harness.Sessions.Load("p1")!.Findings.Should().ContainSingle().Which.Decision.Should().Be(CleanupDecision.Recycle);
+        var reopened = harness.CreateMain();
+        reopened.Findings.VisibleFindings.Should().ContainSingle().Which.Finding.Decision.Should().Be(CleanupDecision.Recycle);
+    }
+
+    [Fact]
+    public async Task The_view_model_close_chain_flushes_the_pending_session_to_the_store()
+    {
+        var harness = new MainHarness();
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Archive;
+
+        await main.FlushSessionSaveAsync();
+
+        harness.Sessions.Load("p1")!.Findings.Should().ContainSingle().Which.Decision.Should().Be(CleanupDecision.Archive);
     }
 
     [Fact]
@@ -913,6 +945,7 @@ public sealed class MainViewModelTests
 
         await harness.Main.ScanCommand.ExecuteAsync(null);
 
+        await harness.FlushAsync();
         harness.Sessions.DeletedProfileIds.Should().Equal("p1", "p1");
         harness.Sessions.Load("p1").Should().NotBeNull();
         var saved = harness.Sessions.Load("p1")!;
@@ -929,6 +962,7 @@ public sealed class MainViewModelTests
 
         await harness.Main.CleanupCommand.ExecuteAsync(null);
 
+        await harness.FlushAsync();
         harness.Sessions.Load("p1")!.Findings.Should().ContainSingle().Which.Status.Should().Be(FindingStatus.Recycled);
         var reopened = harness.CreateMain();
         reopened.Findings.GetFindings().Should().ContainSingle().Which.Status.Should().Be(FindingStatus.Recycled);
@@ -951,11 +985,13 @@ public sealed class MainViewModelTests
         main.Findings.TotalCount.Should().Be(1);
 
         main.ProfileEditor.SelectedProfile = main.ProfileEditor.Profiles[1];
+        await main.PendingProfileSync;
 
         main.Findings.TotalCount.Should().Be(0);
         main.Progress.StatusText.Should().Be("Switched to profile 'Two'. No saved discovery session; run Scan to discover candidates.");
 
         main.ProfileEditor.SelectedProfile = main.ProfileEditor.Profiles[0];
+        await main.PendingProfileSync;
 
         main.Findings.TotalCount.Should().Be(1);
         main.Progress.StatusText.Should().StartWith("Restored discovery session from ");
@@ -986,7 +1022,7 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void Active_profile_initialization_saves_when_active_id_mismatch_and_switching_profiles_persists()
+    public async Task Active_profile_initialization_saves_when_active_id_mismatch_and_switching_profiles_persists()
     {
         var harness = new MainHarness(configure: h =>
         {
@@ -1012,6 +1048,9 @@ public sealed class MainViewModelTests
         });
         var main = harness.Main;
 
+        // The sync test-harness Initialize cannot await the activation write, so settle it before asserting.
+        await main.PendingProfileSync;
+
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.ActiveProfileId.Should().Be("p1");
         main.ProfileEditor.SelectedProfile!.Id.Should().Be("p1");
@@ -1020,6 +1059,7 @@ public sealed class MainViewModelTests
 
         main.ProfileEditor.Fields.ProfileName = "One edited";
         main.ProfileEditor.SelectedProfile = main.ProfileEditor.Profiles[1];
+        await main.PendingProfileSync;
 
         harness.Profiles.SaveCalls.Should().Be(4);
         harness.Profiles.SavedProfiles[3].Id.Should().Be("p1");
@@ -1123,7 +1163,7 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void Charts_view_choice_loads_from_settings_and_toggling_persists_it()
+    public async Task Charts_view_choice_loads_from_settings_and_toggling_persists_it()
     {
         var harness = new MainHarness(configure: h => h.SettingsStore.Settings = new UserSettings
         {
@@ -1138,6 +1178,7 @@ public sealed class MainViewModelTests
         harness.SettingsStore.SaveCalls.Should().Be(0);
 
         main.Findings.ShowCharts = true;
+        await main.PendingProfileSync;
 
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.ShowFindingsCharts.Should().BeTrue();
@@ -1145,7 +1186,7 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void Reviewing_a_decision_from_the_chart_never_changes_the_saved_chart_view_preference()
+    public async Task Reviewing_a_decision_from_the_chart_never_changes_the_saved_chart_view_preference()
     {
         var harness = new MainHarness();
         var main = harness.Main;
@@ -1160,6 +1201,7 @@ public sealed class MainViewModelTests
         harness.SettingsStore.Settings.ShowFindingsCharts.Should().BeTrue();
 
         main.Findings.ShowCharts = true;
+        await main.PendingProfileSync;
 
         main.Findings.ShowCharts.Should().BeTrue();
         main.Findings.Filter.DecisionFilter.Should().Be(FindingsFilter.AllDecisions);
@@ -1167,6 +1209,7 @@ public sealed class MainViewModelTests
         harness.SettingsStore.Settings.ShowFindingsCharts.Should().BeTrue();
 
         main.Findings.ShowTableView = true;
+        await main.PendingProfileSync;
 
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.ShowFindingsCharts.Should().BeFalse();
@@ -1243,6 +1286,8 @@ public sealed class MainViewModelTests
             var decideHandler = new DecideHandler(Profiles);
             var investigateHandler = new InvestigateHandler(FileSystem, Shell, Rules);
             var sessionHandler = new ScanSessionHandler(Sessions, Clock);
+            var saveQueue = new SessionSaveQueue(sessionHandler, NullLogger.Instance);
+            SaveQueue = saveQueue;
             var main = App.CreateMainViewModel(
                 settingsHandler,
                 scanWorkflow,
@@ -1253,6 +1298,7 @@ public sealed class MainViewModelTests
                 profileHandler,
                 ruleAuthoring,
                 sessionHandler,
+                saveQueue,
                 Update,
                 Shell,
                 Dialogs,
@@ -1264,6 +1310,12 @@ public sealed class MainViewModelTests
 
             return main;
         }
+
+        /// <summary>The queue the most recently created main view model writes its sessions through.</summary>
+        public SessionSaveQueue SaveQueue { get; private set; } = null!;
+
+        /// <summary>Waits until every scheduled session write of the current queue has reached the store.</summary>
+        public Task FlushAsync() => SaveQueue.FlushAsync();
 
         public InMemoryRuleStore Rules { get; } = InMemoryRuleStore.WithDotnetAndRules();
 

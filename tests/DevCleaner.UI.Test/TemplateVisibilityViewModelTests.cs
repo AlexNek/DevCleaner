@@ -10,11 +10,11 @@ namespace DevCleaner.UI.Test;
 public sealed class TemplateVisibilityViewModelTests
 {
     [Fact]
-    public void Load_lists_built_in_templates_alphabetically_and_all_visible_by_default()
+    public async Task Load_lists_built_in_templates_alphabetically_and_all_visible_by_default()
     {
         var harness = new Harness();
         harness.ViewModel.StatusMessage = "old";
-        harness.ViewModel.Load(new UserSettings());
+        await harness.ViewModel.LoadAsync(new UserSettings());
 
         harness.ViewModel.Templates.Select(item => item.TemplateId).Should().Equal("dotnet", "javascript-typescript");
         harness.ViewModel.Templates.Select(item => item.Name).Should().Equal(".NET / C#", "JavaScript / TypeScript");
@@ -23,21 +23,21 @@ public sealed class TemplateVisibilityViewModelTests
     }
 
     [Fact]
-    public void Load_applies_hidden_ids_case_insensitively()
+    public async Task Load_applies_hidden_ids_case_insensitively()
     {
         var harness = new Harness();
 
-        harness.ViewModel.Load(new UserSettings { HiddenBuiltInTemplateIds = ["JAVASCRIPT-TYPESCRIPT"] });
+        await harness.ViewModel.LoadAsync(new UserSettings { HiddenBuiltInTemplateIds = ["JAVASCRIPT-TYPESCRIPT"] });
 
         harness.ViewModel.Templates[0].IsVisible.Should().BeTrue();
         harness.ViewModel.Templates[1].IsVisible.Should().BeFalse();
     }
 
     [Fact]
-    public void ShowAll_and_HideAll_toggle_every_item()
+    public async Task ShowAll_and_HideAll_toggle_every_item()
     {
         var harness = new Harness();
-        harness.ViewModel.Load(new UserSettings());
+        await harness.ViewModel.LoadAsync(new UserSettings());
 
         harness.ViewModel.HideAllCommand.Execute(null);
         harness.ViewModel.Templates.Should().OnlyContain(item => !item.IsVisible);
@@ -47,14 +47,14 @@ public sealed class TemplateVisibilityViewModelTests
     }
 
     [Fact]
-    public void Save_persists_hidden_ids_over_the_latest_settings_and_clears_when_all_visible()
+    public async Task Save_persists_hidden_ids_over_the_latest_settings_and_clears_when_all_visible()
     {
         var harness = new Harness();
         harness.SettingsStore.Settings = new UserSettings { AgeThresholdDays = 30, ActiveProfileId = "p1" };
-        harness.ViewModel.Load(harness.SettingsStore.Settings);
+        await harness.ViewModel.LoadAsync(harness.SettingsStore.Settings);
         harness.ViewModel.Templates.Single(item => item.TemplateId == "javascript-typescript").IsVisible = false;
 
-        harness.ViewModel.SaveCommand.Execute(null);
+        await harness.ViewModel.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(1);
         harness.SettingsStore.Settings.HiddenBuiltInTemplateIds.Should().Equal("javascript-typescript");
@@ -63,7 +63,7 @@ public sealed class TemplateVisibilityViewModelTests
         harness.ViewModel.StatusMessage.Should().Be("Saved visible templates; 1 built-in template(s) hidden.");
 
         harness.ViewModel.ShowAllCommand.Execute(null);
-        harness.ViewModel.SaveCommand.Execute(null);
+        await harness.ViewModel.SaveCommand.ExecuteAsync(null);
 
         harness.SettingsStore.SaveCalls.Should().Be(2);
         harness.SettingsStore.Settings.HiddenBuiltInTemplateIds.Should().BeEmpty();
@@ -71,7 +71,7 @@ public sealed class TemplateVisibilityViewModelTests
     }
 
     [Fact]
-    public void Hidden_template_is_saved_over_general_settings_saved_after_visibility()
+    public async Task Hidden_template_is_saved_over_general_settings_saved_after_visibility()
     {
         var harness = new Harness();
         var settingsStore = harness.SettingsStore;
@@ -80,7 +80,7 @@ public sealed class TemplateVisibilityViewModelTests
         general.Load(settingsStore.Settings);
         general.AgeThresholdDaysText = "45";
 
-        general.SaveCommand.Execute(null);
+        await general.SaveCommand.ExecuteAsync(null);
 
         settingsStore.Settings.AgeThresholdDays.Should().Be(45);
         settingsStore.Settings.HiddenBuiltInTemplateIds.Should().Equal("dotnet");

@@ -20,38 +20,46 @@ public sealed class ProfileSyncCoordinator(
 {
     private IMainRunContext _context = null!;
 
+    /// <summary>
+    /// The persistence the last profile change or view-preference change started, off the calling thread;
+    /// <see cref="Task.CompletedTask"/> when nothing is in flight. Callers that must observe the result await it.
+    /// </summary>
+    public Task PendingProfileSync { get; private set; } = Task.CompletedTask;
+
     /// <summary>Binds the view-model context and subscribes the profile/findings handlers.</summary>
     public void Wire(IMainRunContext context)
     {
         _context = context;
-        profileEditor.ActiveProfileChanged += OnActiveProfileChanged;
+        profileEditor.ActiveProfileChanged += profile => PendingProfileSync = OnActiveProfileChangedAsync(profile);
+        // The profile catalog raises the change from inside its own async chain; handing it this accessor lets one
+        // await on the editor's recorded task cover the profile persist as well as the work started here.
+        profileEditor.PendingProfileSyncObserver = () => PendingProfileSync;
         profileEditor.AgeThresholdChanged += () => findings.RefreshStale();
         findings.FindingsMutated += session.Save;
-        findings.ViewPreferenceChanged += OnFindingsViewPreferenceChanged;
+        findings.ViewPreferenceChanged += () => PendingProfileSync = PersistViewPreferenceAsync();
         findings.PropertyChanged += OnFindingsPropertyChanged;
     }
 
-    private void OnActiveProfileChanged(Profile? profile)
+    private async Task OnActiveProfileChangedAsync(Profile? profile)
     {
-        if (!session.SwitchActiveProfile(profile)) return;
-        if (session.ShouldRestoreFor(profile!) && !session.RestoreSession(profile))
+        if (!await session.SwitchActiveProfileAsync(profile).ConfigureAwait(true)) return;
+        if (profile is not null && session.ShouldRestoreFor(profile) && !await session.RestoreSessionAsync(profile).ConfigureAwait(true))
         {
-            progress.StatusText = $"Switched to profile '{profile!.Name}'. No saved discovery session; run Scan to discover candidates.";
+            progress.StatusText = $"Switched to profile '{profile.Name}'. No saved discovery session; run Scan to discover candidates.";
         }
 
         findings.RefreshStale();
     }
+
+    private Task PersistViewPreferenceAsync()
+        => session.ShowFindingsCharts == findings.ShowCharts
+            ? Task.CompletedTask
+            : session.PersistShowFindingsChartsAsync(findings.ShowCharts);
 
     private void OnFindingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(FindingsViewModel.ActionableCount)) return;
         if (findings.ActionableCount == 0) cleanup.ClearPausedForLater();
         _context.RaiseCleanupCommandTextChanged();
-    }
-
-    private void OnFindingsViewPreferenceChanged()
-    {
-        if (session.ShowFindingsCharts == findings.ShowCharts) return;
-        session.PersistShowFindingsCharts(findings.ShowCharts);
     }
 }

@@ -33,7 +33,7 @@ public sealed class ScanRunCoordinator(
     public async Task RunAsync()
     {
         if (_context.IsBusy) return;
-        var profile = profileEditor.SaveCurrent();
+        var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
         if (profile is null)
         {
             progress.StatusText = "Select or create a profile before scanning.";
@@ -46,7 +46,7 @@ public sealed class ScanRunCoordinator(
             return;
         }
 
-        StartRun(profile);
+        await StartRunAsync(profile).ConfigureAwait(true);
         var token = _scanCancellation!.Token;
         try
         {
@@ -71,15 +71,17 @@ public sealed class ScanRunCoordinator(
         }
     }
 
-    private void StartRun(Profile profile)
+    private async Task StartRunAsync(Profile profile)
     {
+        // Reserve the run slot and the cancellation before the first off-thread step so a cancel request made
+        // while the session is being reset still reaches the scan.
+        _context.IsScanning = true;
+        _scanCancellation = new CancellationTokenSource();
         warnings.Clear();
         cleanup.ClearPausedForLater();
         findings.SetFindings([]);
-        session.BeginSessionFor(profile);
-        _context.IsScanning = true;
+        await session.BeginSessionForAsync(profile).ConfigureAwait(true);
         progress.BeginScan();
-        _scanCancellation = new CancellationTokenSource();
     }
 
     private async Task RunScanAsync(Profile profile, CancellationToken token)

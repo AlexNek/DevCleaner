@@ -9,21 +9,21 @@ namespace DevCleaner.UI.ViewModels;
 /// </summary>
 public sealed class ProfileRootOps(ProfileEditorViewModel owner, IDialogService dialogs)
 {
-    public void AddRoot()
+    public async Task AddRootAsync()
     {
         var picked = dialogs.PickFolder();
         if (picked is not null && owner.Fields.AddRootPath(picked))
         {
-            SaveRootChange();
+            await SaveRootChangeAsync().ConfigureAwait(true);
         }
     }
 
-    public void RemoveRoot(RootItemViewModel? root)
+    public async Task RemoveRootAsync(RootItemViewModel? root)
     {
         if (root is not null && owner.Fields.Roots.Remove(root))
         {
             owner.Fields.StatusMessage = $"Removed root '{root.Path}' from the profile.";
-            SaveRootChange();
+            await SaveRootChangeAsync().ConfigureAwait(true);
         }
     }
 
@@ -36,11 +36,11 @@ public sealed class ProfileRootOps(ProfileEditorViewModel owner, IDialogService 
         }
     }
 
-    /// <summary>Persists a root change made directly in the sidebar while keeping its status message.</summary>
-    private void SaveRootChange()
+    /// <summary>Persists a root change made directly in the sidebar off the calling thread, keeping its status message.</summary>
+    private async Task SaveRootChangeAsync()
     {
         var message = owner.Fields.StatusMessage;
-        if (owner.SaveCurrent() is not null)
+        if (await owner.SaveCurrentAsync().ConfigureAwait(true) is not null)
         {
             owner.Fields.StatusMessage = message;
         }

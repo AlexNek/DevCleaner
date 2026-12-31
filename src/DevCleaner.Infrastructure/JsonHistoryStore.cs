@@ -181,7 +181,35 @@ public sealed class JsonHistoryStore : IHistoryStore
             lines.Add(JsonSerializer.Serialize(entry, JsonFileHelper.CompactWriteOptions));
         }
 
-        File.WriteAllLines(path, lines, Encoding.UTF8);
+        // Same bytes as before, staged through a temp file so a crash or a full disk mid-write cannot
+        // leave a truncated run whose header or entries LoadRun would silently drop (refactors/05 D5).
+        var tempPath = path + ".tmp";
+        try
+        {
+            File.WriteAllLines(tempPath, lines, Encoding.UTF8);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            TryDeleteTempFile(tempPath);
+            throw;
+        }
+    }
+
+    /// <summary>Best-effort removal of a staged run file so a failed write leaves no litter.</summary>
+    private void TryDeleteTempFile(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not delete staged history run file {FilePath}", tempPath);
+        }
     }
 
     private void DeleteRunFile(string runId)

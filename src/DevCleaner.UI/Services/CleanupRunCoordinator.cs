@@ -41,7 +41,7 @@ public sealed class CleanupRunCoordinator(
     public async Task RunAsync()
     {
         if (_context.IsBusy) return;
-        var profile = profileEditor.SaveCurrent();
+        var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
         if (profile is null)
         {
             progress.StatusText = "Select or create a profile before cleaning up.";
@@ -100,7 +100,7 @@ public sealed class CleanupRunCoordinator(
             var result = await Task.Run(() => cleanupHandler.Execute(request, reporter, token, pauseGate, activity), token).ConfigureAwait(true);
             PausedForLater = result.WasPausedForLater;
             findings.SetFindings(result.Findings);
-            history.Refresh();
+            await history.RefreshAsync().ConfigureAwait(true);
             session.Save();
             progress.StatusText = BuildResultStatus(result);
         }

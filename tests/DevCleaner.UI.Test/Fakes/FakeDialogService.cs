@@ -34,7 +34,7 @@ public sealed class FakeDialogService : IDialogService
 
     public int AboutShownCount { get; private set; }
 
-    public Action<SettingsViewModel>? OnShowSettings { get; set; }
+    public Func<SettingsViewModel, Task>? OnShowSettings { get; set; }
 
     public string? PickFolder(string? initialDirectory = null)
     {
@@ -68,7 +68,14 @@ public sealed class FakeDialogService : IDialogService
     public void ShowSettings(SettingsViewModel viewModel)
     {
         SettingsWindows.Add(viewModel);
-        OnShowSettings?.Invoke(viewModel);
+        if (OnShowSettings is null)
+        {
+            return;
+        }
+
+        // The real dialog is modal: the scripted interaction has to finish before the caller reloads the
+        // settings. Task.Run starts it with no synchronization context, so the blocking wait cannot deadlock.
+        Task.Run(() => OnShowSettings(viewModel)).GetAwaiter().GetResult();
     }
 
     public void ShowProfileEditor(ProfileEditorViewModel viewModel)

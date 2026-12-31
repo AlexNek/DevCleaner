@@ -44,22 +44,22 @@ public sealed class ProfileHandlerTests
     }
 
     [Fact]
-    public void SaveProfile_and_DeleteProfile_delegate_to_the_store()
+    public async Task SaveProfile_and_DeleteProfile_delegate_to_the_store()
     {
         var store = new InMemoryProfileStore();
         var handler = new ProfileHandler(store);
         var profile = Profile("p1", "First");
 
-        handler.SaveProfile(profile);
+        await handler.SaveProfileAsync(profile);
         store.SaveCalls.Should().Be(1);
         store.Profiles.Should().ContainSingle().Which.Should().Be(profile);
 
-        handler.DeleteProfile("p1");
+        await handler.DeleteProfileAsync("p1");
         store.Profiles.Should().BeEmpty();
     }
 
     [Fact]
-    public void DeleteProfile_also_deletes_the_saved_discovery_session()
+    public async Task DeleteProfile_also_deletes_the_saved_discovery_session()
     {
         var profileStore = new InMemoryProfileStore();
         var sessionStore = new InMemoryScanSessionStore();
@@ -67,7 +67,7 @@ public sealed class ProfileHandlerTests
         sessionStore.Save(new ScanSession { ProfileId = "p1" });
         var handler = new ProfileHandler(profileStore, sessionStore);
 
-        handler.DeleteProfile("p1");
+        await handler.DeleteProfileAsync("p1");
 
         profileStore.Profiles.Should().BeEmpty();
         sessionStore.Load("p1").Should().BeNull();
@@ -75,7 +75,7 @@ public sealed class ProfileHandlerTests
     }
 
     [Fact]
-    public void DeleteProfile_also_deletes_the_saved_discovery_index()
+    public async Task DeleteProfile_also_deletes_the_saved_discovery_index()
     {
         var profileStore = new InMemoryProfileStore();
         var indexStore = new InMemoryScanIndexStore();
@@ -83,7 +83,7 @@ public sealed class ProfileHandlerTests
         indexStore.Save("p1", new ScanDirectoryIndex { Signature = "sig" });
         var handler = new ProfileHandler(profileStore, null, indexStore);
 
-        handler.DeleteProfile("p1");
+        await handler.DeleteProfileAsync("p1");
 
         profileStore.Profiles.Should().BeEmpty();
         indexStore.Load("p1").Should().BeNull();
@@ -95,7 +95,7 @@ public sealed class ProfileHandlerTests
     {
         var handler = new ProfileHandler(new InMemoryProfileStore());
 
-        Action act = () => handler.SaveProfile(null!);
+        Action act = () => handler.SaveProfileAsync(null!);
 
         act.Should().Throw<ArgumentNullException>();
     }
@@ -112,26 +112,26 @@ public sealed class RuleAuthoringHandlerTests
         "Built-in templates cannot be overwritten; duplicate it into a user template first.";
 
     [Fact]
-    public void LoadTemplates_returns_built_in_templates_followed_by_user_templates()
+    public async Task LoadTemplates_returns_built_in_templates_followed_by_user_templates()
     {
         var store = new InMemoryRuleStore();
         store.BuiltInTemplates.Add(Template("dotnet", ".NET / C#", isBuiltIn: true));
         store.UserTemplates.Add(Template("user-1", "My template", isBuiltIn: false));
         var handler = new RuleAuthoringHandler(store);
 
-        var templates = handler.LoadTemplates();
+        var templates = await handler.LoadTemplatesAsync();
 
         templates.Select(template => template.Id).Should().Equal("dotnet", "user-1");
     }
 
     [Fact]
-    public void LoadCustomRules_returns_store_rules()
+    public async Task LoadCustomRules_returns_store_rules()
     {
         var store = new InMemoryRuleStore();
         store.CustomRules.Add(Rule("rule-1", "Rule 1"));
         var handler = new RuleAuthoringHandler(store);
 
-        handler.LoadCustomRules().Should().ContainSingle().Which.Id.Should().Be("rule-1");
+        (await handler.LoadCustomRulesAsync()).Should().ContainSingle().Which.Id.Should().Be("rule-1");
     }
 
     [Fact]
@@ -159,12 +159,12 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void SaveTemplate_rejects_built_in_templates_without_saving()
+    public async Task SaveTemplate_rejects_built_in_templates_without_saving()
     {
         var store = new InMemoryRuleStore();
         var handler = new RuleAuthoringHandler(store);
 
-        var result = handler.SaveTemplate(Template("dotnet", ".NET / C#", isBuiltIn: true));
+        var result = await handler.SaveTemplateAsync(Template("dotnet", ".NET / C#", isBuiltIn: true));
 
         result.Saved.Should().BeFalse();
         result.Errors.Should().Equal(BuiltInRejection);
@@ -172,13 +172,13 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void SaveTemplate_reports_validation_errors_without_saving()
+    public async Task SaveTemplate_reports_validation_errors_without_saving()
     {
         var store = new InMemoryRuleStore();
         var handler = new RuleAuthoringHandler(store);
         var invalid = new CleanupTemplate { Id = "user-1", Name = " ", CandidateDirectoryNames = [] };
 
-        var result = handler.SaveTemplate(invalid);
+        var result = await handler.SaveTemplateAsync(invalid);
 
         result.Saved.Should().BeFalse();
         result.Errors.Should().Equal(
@@ -188,13 +188,13 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void SaveTemplate_saves_valid_user_template()
+    public async Task SaveTemplate_saves_valid_user_template()
     {
         var store = new InMemoryRuleStore();
         var handler = new RuleAuthoringHandler(store);
         var template = Template("user-1", "My template", isBuiltIn: false);
 
-        var result = handler.SaveTemplate(template);
+        var result = await handler.SaveTemplateAsync(template);
 
         result.Saved.Should().BeTrue();
         result.Errors.Should().BeEmpty();
@@ -203,19 +203,19 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void SaveCustomRule_reports_validation_errors_without_saving()
+    public async Task SaveCustomRule_reports_validation_errors_without_saving()
     {
         var store = new InMemoryRuleStore();
         var handler = new RuleAuthoringHandler(store);
         var invalid = new CustomRule { Id = "rule-1", Name = "My rule" };
 
-        var withNoTarget = handler.SaveCustomRule(invalid);
-        var withBothTargets = handler.SaveCustomRule(invalid with
+        var withNoTarget = await handler.SaveCustomRuleAsync(invalid);
+        var withBothTargets = await handler.SaveCustomRuleAsync(invalid with
         {
             DirectoryName = "cache",
             RelativePathPattern = "build/*",
         });
-        var withBadSegment = handler.SaveCustomRule(invalid with { DirectoryName = "a/b" });
+        var withBadSegment = await handler.SaveCustomRuleAsync(invalid with { DirectoryName = "a/b" });
 
         withNoTarget.Saved.Should().BeFalse();
         withNoTarget.Errors.Should().Equal(
@@ -228,13 +228,13 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void SaveCustomRule_saves_valid_rule()
+    public async Task SaveCustomRule_saves_valid_rule()
     {
         var store = new InMemoryRuleStore();
         var handler = new RuleAuthoringHandler(store);
         var rule = Rule("rule-1", "Rule 1");
 
-        var result = handler.SaveCustomRule(rule);
+        var result = await handler.SaveCustomRuleAsync(rule);
 
         result.Saved.Should().BeTrue();
         result.Errors.Should().BeEmpty();
@@ -243,15 +243,15 @@ public sealed class RuleAuthoringHandlerTests
     }
 
     [Fact]
-    public void Delete_methods_delegate_to_the_store()
+    public async Task Delete_methods_delegate_to_the_store()
     {
         var store = new InMemoryRuleStore();
         store.UserTemplates.Add(Template("user-1", "My template", isBuiltIn: false));
         store.CustomRules.Add(Rule("rule-1", "Rule 1"));
         var handler = new RuleAuthoringHandler(store);
 
-        handler.DeleteUserTemplate("user-1");
-        handler.DeleteCustomRule("rule-1");
+        await handler.DeleteUserTemplateAsync("user-1");
+        await handler.DeleteCustomRuleAsync("rule-1");
 
         store.DeletedTemplates.Should().Equal("user-1");
         store.DeletedRules.Should().Equal("rule-1");
@@ -285,7 +285,7 @@ public sealed class RuleAuthoringHandlerTests
 public sealed class SettingsHandlerTests
 {
     [Fact]
-    public void Load_returns_store_settings_and_Save_persists_them()
+    public async Task Load_returns_store_settings_and_Save_persists_them()
     {
         var store = new InMemorySettingsStore
         {
@@ -293,12 +293,12 @@ public sealed class SettingsHandlerTests
         };
         var handler = new SettingsHandler(store);
 
-        var loaded = handler.Load();
+        var loaded = await handler.LoadAsync();
         loaded.AgeThresholdDays.Should().Be(30);
         loaded.DefaultArchiveDirectory.Should().Be(@"D:\archive");
 
         var updated = loaded with { HistoryRetentionRuns = 50 };
-        handler.Save(updated);
+        await handler.SaveAsync(updated);
 
         store.Settings.Should().Be(updated);
     }
@@ -308,7 +308,7 @@ public sealed class SettingsHandlerTests
     {
         var handler = new SettingsHandler(new InMemorySettingsStore());
 
-        Action act = () => handler.Save(null!);
+        Action act = () => handler.SaveAsync(null!);
 
         act.Should().Throw<ArgumentNullException>();
     }
@@ -317,14 +317,14 @@ public sealed class SettingsHandlerTests
 public sealed class HistoryHandlerTests
 {
     [Fact]
-    public void LoadRuns_returns_runs_newest_first()
+    public async Task LoadRuns_returns_runs_newest_first()
     {
         var history = new InMemoryHistoryStore();
         history.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
         history.AppendRun(Run("run-2", new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
         var handler = new HistoryHandler(history, new FakeReportExporter());
 
-        var runs = handler.LoadRuns();
+        var runs = await handler.LoadRunsAsync();
 
         runs.Select(run => run.Id).Should().Equal("run-2", "run-1");
         var newest = runs[0];
@@ -336,37 +336,37 @@ public sealed class HistoryHandlerTests
     }
 
     [Fact]
-    public void LoadRun_DeleteRun_and_Clear_delegate_to_the_store()
+    public async Task LoadRun_DeleteRun_and_Clear_delegate_to_the_store()
     {
         var history = new InMemoryHistoryStore();
         history.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
         history.AppendRun(Run("run-2", new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
         var handler = new HistoryHandler(history, new FakeReportExporter());
 
-        handler.LoadRun("RUN-1").Should().NotBeNull();
-        handler.LoadRun("missing").Should().BeNull();
+        (await handler.LoadRunAsync("RUN-1")).Should().NotBeNull();
+        (await handler.LoadRunAsync("missing")).Should().BeNull();
 
-        handler.DeleteRun("run-1");
+        await handler.DeleteRunAsync("run-1");
         history.Runs.Select(run => run.Id).Should().Equal("run-2");
 
-        handler.Clear();
+        await handler.ClearAsync();
         history.Runs.Should().BeEmpty();
     }
 
     [Fact]
-    public void ExportRun_fails_when_run_is_missing()
+    public async Task ExportRun_fails_when_run_is_missing()
     {
         var exporter = new FakeReportExporter();
         var handler = new HistoryHandler(new InMemoryHistoryStore(), exporter);
 
-        var result = handler.ExportRun("run-missing", ReportFormat.Html, @"C:\test\report.html");
+        var result = await handler.ExportRunAsync("run-missing", ReportFormat.Html, @"C:\test\report.html");
 
         result.Should().Be(OperationResult.Fail("Run 'run-missing' was not found in history."));
         exporter.Exports.Should().BeEmpty();
     }
 
     [Fact]
-    public void ExportRun_delegates_existing_run_to_exporter()
+    public async Task ExportRun_delegates_existing_run_to_exporter()
     {
         var history = new InMemoryHistoryStore();
         var run = Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -374,7 +374,7 @@ public sealed class HistoryHandlerTests
         var exporter = new FakeReportExporter();
         var handler = new HistoryHandler(history, exporter);
 
-        var result = handler.ExportRun("run-1", ReportFormat.Csv, @"C:\test\report.csv");
+        var result = await handler.ExportRunAsync("run-1", ReportFormat.Csv, @"C:\test\report.csv");
 
         result.Should().Be(OperationResult.Ok());
         var export = exporter.Exports.Should().ContainSingle().Subject;
@@ -384,14 +384,14 @@ public sealed class HistoryHandlerTests
     }
 
     [Fact]
-    public void ExportRun_returns_exporter_failure()
+    public async Task ExportRun_returns_exporter_failure()
     {
         var history = new InMemoryHistoryStore();
         history.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
         var exporter = new FakeReportExporter { Result = OperationResult.Fail("Export failed: denied.") };
         var handler = new HistoryHandler(history, exporter);
 
-        handler.ExportRun("run-1", ReportFormat.Html, @"C:\test\report.html")
+        (await handler.ExportRunAsync("run-1", ReportFormat.Html, @"C:\test\report.html"))
             .Should().Be(OperationResult.Fail("Export failed: denied."));
     }
 
