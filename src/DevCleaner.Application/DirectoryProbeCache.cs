@@ -246,7 +246,7 @@ internal sealed class DirectoryProbeCache
 
         _lastDiscoveryReportMs = now;
         _scanProgress.Report(new ScanProgress(
-            "Discovering",
+            ScanPhase.Discovering,
             DirectoriesVisited,
             _candidates.Count,
             current.RootPath,

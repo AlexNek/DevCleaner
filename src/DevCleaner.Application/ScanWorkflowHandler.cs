@@ -15,12 +15,13 @@ public sealed class ScanWorkflowHandler
     private readonly ILogger<ScanWorkflowHandler> _logger;
     private readonly IScanIndexStore? _scanIndexStore;
     private readonly BroadRootAnalyzer _broadRootAnalyzer;
-    private readonly ScanEngine _scanEngine;
+    private readonly IScanEngine _scanEngine;
 
     public ScanWorkflowHandler(
         IRuleStore ruleStore,
         IFileSystemEnumerator fileSystem,
-        ISystemEnvironment environment,
+        BroadRootAnalyzer broadRootAnalyzer,
+        IScanEngine scanEngine,
         IClock clock,
         ILogger<ScanWorkflowHandler> logger,
         IScanIndexStore? scanIndexStore = null)
@@ -30,8 +31,8 @@ public sealed class ScanWorkflowHandler
         _clock = clock;
         _logger = logger;
         _scanIndexStore = scanIndexStore;
-        _broadRootAnalyzer = new BroadRootAnalyzer(fileSystem, environment);
-        _scanEngine = new ScanEngine(fileSystem, logger);
+        _broadRootAnalyzer = broadRootAnalyzer;
+        _scanEngine = scanEngine;
     }
 
     /// <summary>Runs a discovery scan for the profile; reports findings incrementally.</summary>

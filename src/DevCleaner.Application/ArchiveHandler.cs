@@ -6,7 +6,7 @@ namespace DevCleaner.Application;
 /// Archive configuration and destination checks: resolves the archive directory, validates
 /// its location and explains same-volume versus cross-volume moves honestly.
 /// </summary>
-public sealed class ArchiveHandler
+public sealed class ArchiveHandler : IArchiveHandler
 {
     private readonly ISystemEnvironment _environment;
 

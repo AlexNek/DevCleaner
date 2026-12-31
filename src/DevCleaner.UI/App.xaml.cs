@@ -167,6 +167,13 @@ public partial class App : System.Windows.Application
     /// <summary>One handler per workflow, resolved by the view models that orchestrate it.</summary>
     private static void RegisterHandlers(IServiceCollection services)
     {
+        services.AddSingleton<IArchiveHandler, ArchiveHandler>();
+        services.AddSingleton<BroadRootAnalyzer>();
+        // ScanEngine takes a bare ILogger, which AddLogging never registers; the factory hands it the
+        // handler's own logger category, exactly as the handler did before injection.
+        services.AddSingleton<IScanEngine>(provider => new ScanEngine(
+            provider.GetRequiredService<IFileSystemEnumerator>(),
+            provider.GetRequiredService<ILogger<ScanWorkflowHandler>>()));
         services.AddSingleton<ScanWorkflowHandler>();
         services.AddSingleton<InvestigateHandler>();
         services.AddSingleton<DecideHandler>();

@@ -133,6 +133,21 @@ public sealed class CleanupHandlerTests
     }
 
     [Fact]
+    public void BuildConfirmation_uses_the_injected_archive_handler_for_the_space_note()
+    {
+        var fs = new FakeFileSystem();
+        AddFile(fs, @"C:\test\root\dist\c.zip", 100);
+        var handler = CreateHandler(fs, archiveHandler: new FakeArchiveHandler());
+
+        var confirmation = handler.BuildConfirmation(
+            Profile(archive: @"D:\archive"),
+            new UserSettings(),
+            [AnalyzedFinding(fs, @"C:\test\root\dist", CleanupDecision.Archive)]);
+
+        confirmation.SpaceNote.Should().Be("Fake injected space note.");
+    }
+
+    [Fact]
     public void BuildConfirmation_adds_archive_validation_error_to_warnings()
     {
         var fs = new FakeFileSystem();
@@ -971,7 +986,8 @@ public sealed class CleanupHandlerTests
         FakeRecycleBin? recycleBin = null,
         FakePermanentDeletion? permanentDeletion = null,
         FakeArchiveService? archiveService = null,
-        InMemoryHistoryStore? history = null)
+        InMemoryHistoryStore? history = null,
+        IArchiveHandler? archiveHandler = null)
     {
         return new CleanupHandler(
             fs,
@@ -979,7 +995,7 @@ public sealed class CleanupHandlerTests
             permanentDeletion ?? new FakePermanentDeletion(),
             archiveService ?? new FakeArchiveService(),
             history ?? new InMemoryHistoryStore(),
-            new FakeEnvironment(),
+            archiveHandler ?? new ArchiveHandler(new FakeEnvironment()),
             new FakeClock(),
             NullLogger<CleanupHandler>.Instance);
     }
@@ -1065,5 +1081,11 @@ public sealed class CleanupHandlerTests
             Findings = findings,
             PermanentDeletionAcknowledged = acknowledged,
         };
+    }
+
+    private sealed class FakeArchiveHandler : IArchiveHandler
+    {
+        public string? DescribeSpaceImpact(string? archiveDirectory, IReadOnlyList<string> sourceRootPaths)
+            => "Fake injected space note.";
     }
 }

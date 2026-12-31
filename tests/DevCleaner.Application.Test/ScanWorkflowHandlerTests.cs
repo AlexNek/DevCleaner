@@ -60,9 +60,36 @@ public sealed class ScanWorkflowHandlerTests
 
         findingProgress.Reports.Should().Contain(finding => finding.Path == bin.Path && finding.IsFullyAnalyzed);
         findingProgress.Reports.Should().Contain(finding => finding.Path == obj.Path && !finding.IsFullyAnalyzed);
-        scanProgress.Reports.Should().Contain(progress => progress.Phase == "Discovering");
-        var lastAnalyzing = scanProgress.Reports.Last(progress => progress.Phase == "Analyzing");
+        scanProgress.Reports.Should().Contain(progress => progress.Phase == ScanPhase.Discovering);
+        var lastAnalyzing = scanProgress.Reports.Last(progress => progress.Phase == ScanPhase.Analyzing);
         lastAnalyzing.CandidatesFound.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Scan_returns_the_findings_of_the_injected_engine()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddFile(@"C:\test\root\app\App.csproj", 10, Utc(2025, 1, 1));
+        var rules = new InMemoryRuleStore();
+        rules.BuiltInTemplates.Add(DotnetTemplate());
+        var fixedFinding = new Finding
+        {
+            Path = @"C:\test\root\app\bin",
+            RootPath = Root,
+            TemplateId = "dotnet",
+            TemplateName = ".NET / C#",
+        };
+        var handler = CreateHandler(fs, rules, engine: new FakeScanEngine(fixedFinding));
+
+        var result = await handler.ScanAsync(
+            ProfileWithRoot("dotnet"),
+            new UserSettings(),
+            null,
+            null,
+            CancellationToken.None);
+
+        result.Findings.Should().Equal(fixedFinding);
+        result.WasCancelled.Should().BeFalse();
     }
 
     [Fact]
@@ -1497,12 +1524,14 @@ public sealed class ScanWorkflowHandlerTests
         IFileSystemEnumerator fs,
         InMemoryRuleStore rules,
         FakeClock? clock = null,
-        IScanIndexStore? indexStore = null)
+        IScanIndexStore? indexStore = null,
+        IScanEngine? engine = null)
     {
         return new ScanWorkflowHandler(
             rules,
             fs,
-            new FakeEnvironment(),
+            new BroadRootAnalyzer(fs, new FakeEnvironment()),
+            engine ?? new ScanEngine(fs, NullLogger<ScanWorkflowHandler>.Instance),
             clock ?? new FakeClock(),
             NullLogger<ScanWorkflowHandler>.Instance,
             indexStore);
@@ -1716,6 +1745,30 @@ public sealed class ScanWorkflowHandlerTests
         public IReadOnlyList<FileEntryInfo> FindLargestFiles(string rootPath, int maxResults, CancellationToken cancellationToken)
         {
             return _inner.FindLargestFiles(rootPath, maxResults, cancellationToken);
+        }
+    }
+
+    private sealed class FakeScanEngine : IScanEngine
+    {
+        private readonly Finding _finding;
+
+        public FakeScanEngine(Finding finding)
+        {
+            _finding = finding;
+        }
+
+        public Task<AnalysisResult> AnalyzeAsync(
+            IReadOnlyList<Finding> candidates,
+            IReadOnlyDictionary<string, CleanupTemplate> templatesById,
+            ProtectionLevel protectionLevel,
+            int ageThresholdDays,
+            DateTime nowUtc,
+            IProgress<Finding>? progress,
+            IProgress<ScanProgress>? scanProgress,
+            int directoriesVisited,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new AnalysisResult([_finding], WasCancelled: false));
         }
     }
 

@@ -148,30 +148,24 @@ public sealed partial class OperationProgressViewModel : ObservableObject
     /// <summary>Updates progress and status from a scan progress report.</summary>
     public void ApplyScanProgress(ScanProgress progress)
     {
-        if (string.Equals(progress.Phase, "Analyzing", StringComparison.OrdinalIgnoreCase))
+        switch (progress.Phase)
         {
-            IsIndeterminate = false;
-            IsDeterminate = true;
-            Maximum = Math.Max(1, Math.Max(_lastKnownCandidates, progress.CandidatesFound));
-            Value = Math.Min(progress.CandidatesFound, Maximum);
-            StatusText = OperationStatusText.Analyzing(Value, Maximum, progress.CurrentPath);
-            return;
-        }
-
-        if (string.Equals(progress.Phase, "Discovering", StringComparison.OrdinalIgnoreCase))
-        {
-            _lastKnownCandidates = progress.CandidatesFound;
-            IsIndeterminate = true;
-            IsDeterminate = false;
-            StatusText = OperationStatusText.Discovering(progress.DirectoriesVisited, progress.CandidatesFound);
-            return;
-        }
-
-        if (string.Equals(progress.Phase, "Checking roots", StringComparison.OrdinalIgnoreCase))
-        {
-            IsIndeterminate = true;
-            IsDeterminate = false;
-            StatusText = OperationStatusText.CheckingRoots(progress.DirectoriesVisited);
+            case ScanPhase.Analyzing:
+                IsIndeterminate = false;
+                IsDeterminate = true;
+                Maximum = Math.Max(1, Math.Max(_lastKnownCandidates, progress.CandidatesFound));
+                Value = Math.Min(progress.CandidatesFound, Maximum);
+                StatusText = OperationStatusText.Analyzing(Value, Maximum, progress.CurrentPath);
+                break;
+            case ScanPhase.Discovering:
+                _lastKnownCandidates = progress.CandidatesFound;
+                IsIndeterminate = true;
+                IsDeterminate = false;
+                StatusText = OperationStatusText.Discovering(progress.DirectoriesVisited, progress.CandidatesFound);
+                break;
+            default:
+                // An unrecognised phase leaves the displayed state unchanged.
+                break;
         }
     }
 

@@ -12,7 +12,7 @@ public sealed class OperationProgressViewModelTests
     public void BeginScan_resets_to_indeterminate_state()
     {
         var vm = new OperationProgressViewModel();
-        vm.ApplyScanProgress(new ScanProgress("Discovering", 5, 2, @"C:\test\root", @"C:\test\root\a"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Discovering, 5, 2, @"C:\test\root", @"C:\test\root\a"));
         vm.ApplyCleanupProgress(new CleanupProgress(1, 3, @"C:\test\root\a\bin", ActionOutcome.Recycled, null));
 
         vm.BeginScan();
@@ -90,7 +90,7 @@ public sealed class OperationProgressViewModelTests
     {
         var vm = new OperationProgressViewModel();
 
-        vm.ApplyScanProgress(new ScanProgress("Discovering", 12, 3, @"C:\test\root", @"C:\test\root\a"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Discovering, 12, 3, @"C:\test\root", @"C:\test\root\a"));
 
         vm.IsIndeterminate.Should().BeTrue();
         vm.IsDeterminate.Should().BeFalse();
@@ -99,24 +99,12 @@ public sealed class OperationProgressViewModelTests
     }
 
     [Fact]
-    public void ApplyScanProgress_checking_roots_reports_indeterminate_status()
-    {
-        var vm = new OperationProgressViewModel();
-
-        vm.ApplyScanProgress(new ScanProgress("Checking roots", 7, 0, @"C:\test\root", @"C:\test\root\sub"));
-
-        vm.IsIndeterminate.Should().BeTrue();
-        vm.IsDeterminate.Should().BeFalse();
-        vm.StatusText.Should().Be("Checking roots: 7 folders inspected.");
-    }
-
-    [Fact]
     public void ApplyScanProgress_analyzing_uses_the_larger_of_last_candidates_and_reported_candidates()
     {
         var vm = new OperationProgressViewModel();
-        vm.ApplyScanProgress(new ScanProgress("Discovering", 12, 3, @"C:\test\root", @"C:\test\root\a"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Discovering, 12, 3, @"C:\test\root", @"C:\test\root\a"));
 
-        vm.ApplyScanProgress(new ScanProgress("Analyzing", 12, 1, @"C:\test\root", @"C:\test\root\a\bin"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Analyzing, 12, 1, @"C:\test\root", @"C:\test\root\a\bin"));
 
         vm.IsIndeterminate.Should().BeFalse();
         vm.IsDeterminate.Should().BeTrue();
@@ -124,7 +112,7 @@ public sealed class OperationProgressViewModelTests
         vm.Value.Should().Be(1);
         vm.StatusText.Should().Be(@"Analyzing 1/3: C:\test\root\a\bin");
 
-        vm.ApplyScanProgress(new ScanProgress("Analyzing", 12, 5, @"C:\test\root", @"C:\test\root\b\obj"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Analyzing, 12, 5, @"C:\test\root", @"C:\test\root\b\obj"));
 
         vm.Maximum.Should().Be(5);
         vm.Value.Should().Be(5);
@@ -136,7 +124,7 @@ public sealed class OperationProgressViewModelTests
     {
         var vm = new OperationProgressViewModel();
 
-        vm.ApplyScanProgress(new ScanProgress("Analyzing", 1, 0, null, @"C:\test\root\a\bin"));
+        vm.ApplyScanProgress(new ScanProgress(ScanPhase.Analyzing, 1, 0, null, @"C:\test\root\a\bin"));
 
         vm.IsIndeterminate.Should().BeFalse();
         vm.IsDeterminate.Should().BeTrue();
@@ -144,7 +132,7 @@ public sealed class OperationProgressViewModelTests
         vm.Value.Should().Be(0);
         vm.StatusText.Should().Be(@"Analyzing 0/1: C:\test\root\a\bin");
 
-        vm.ApplyScanProgress(new ScanProgress("Unknown", 9, 9, null, @"C:\test\root\other"));
+        vm.ApplyScanProgress(new ScanProgress((ScanPhase)99, 9, 9, null, @"C:\test\root\other"));
 
         vm.StatusText.Should().Be(@"Analyzing 0/1: C:\test\root\a\bin");
         vm.Maximum.Should().Be(1);

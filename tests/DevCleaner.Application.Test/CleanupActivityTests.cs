@@ -94,7 +94,7 @@ public sealed class CleanupActivityTests
             new FakePermanentDeletion(),
             new FakeArchiveService(),
             new InMemoryHistoryStore(),
-            new FakeEnvironment(),
+            new ArchiveHandler(new FakeEnvironment()),
             new FakeClock(),
             NullLogger<CleanupHandler>.Instance);
     }

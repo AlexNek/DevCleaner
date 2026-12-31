@@ -8,7 +8,7 @@ namespace DevCleaner.Application;
 /// Analysis is bounded in parallelism and cancellation-aware; results are
 /// reported incrementally so the UI can update rows while the scan runs.
 /// </summary>
-internal sealed class ScanEngine
+public sealed class ScanEngine : IScanEngine
 {
     private const int ProgressReportIntervalMs = 100;
     private readonly IFileSystemEnumerator _fileSystem;
@@ -200,7 +200,7 @@ internal sealed class ScanEngine
 
         lastReportMs[0] = now;
         scanProgress.Report(new ScanProgress(
-            "Analyzing",
+            ScanPhase.Analyzing,
             directoriesVisited,
             done,
             final.RootPath,
