@@ -68,7 +68,11 @@ public sealed class StubEngine : IEngine
         if (ThrowOnRead)
             throw new InvalidOperationException($"Variable not found: {name}");
 
-        return _numerics.TryGetValue(name, out var value) ? value : 0;
+        // Burn fails a read of a variable it never declared, so an absent key answers the same way:
+        // a declared 0 has to stay distinguishable from a missing one.
+        if (!_numerics.TryGetValue(name, out var value))
+            throw new InvalidOperationException($"Variable not found: {name}");
+        return value;
     }
 
     public SecureString GetVariableSecureString(string name) =>
@@ -133,7 +137,7 @@ public sealed class StubEngine : IEngine
         return this;
     }
 
-    /// <summary>Seeds the value <see cref="GetVariableNumeric"/> answers.</summary>
+    /// <summary>Seeds the value <see cref="GetVariableNumeric"/> answers. An unseeded name throws, as Burn's read does.</summary>
     public StubEngine With(string name, long value)
     {
         _numerics[name] = value;

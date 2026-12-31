@@ -163,7 +163,8 @@ public sealed class InstallerViewModelTests
         _vm.CurrentState = State.Directory;
         _vm.NavigateNextCommand.Execute(null);
         _location.Present.Add(Exe);
-        _vm.CurrentState = State.Finish;
+        // The page stays on Progress until the callback moves it: assigning Finish here would make
+        // the assertion below prove nothing about OnApplyComplete.
 
         _gateway.Raise(new ApplyCompleted(0));
         _vm.ExitCode.Should().Be(0);

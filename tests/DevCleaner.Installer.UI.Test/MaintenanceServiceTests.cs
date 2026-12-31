@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using DevCleaner.Installer.Services;
 using FluentAssertions;
@@ -9,7 +10,8 @@ namespace DevCleaner.Installer.UI.Test;
 /// The machine-facing service's pure parts and its one reachable process outcome. No test
 /// starts a process: the uninstaller is fed a file that does not exist, so the start throws
 /// before anything spawns (<c>E9</c>), and the ARP read uses an obviously-fake bundle id,
-/// which resolves to no key on any machine (hermetic, <c>W32</c>).
+/// which resolves to no key on any machine (hermetic, <c>W32</c>). The one file read is the
+/// test assembly itself, whose version metadata the last case checks against the rule.
 /// </summary>
 public sealed class MaintenanceServiceTests
 {
@@ -73,11 +75,13 @@ public sealed class MaintenanceServiceTests
     [Fact]
     public void ReadExeVersion_never_reports_git_metadata_after_the_plus()
     {
-        // The test assembly is the only file read: its version string is a build product,
-        // and the rule under test is that anything after '+' is dropped.
-        var version = _service.ReadExeVersion(typeof(MaintenanceServiceTests).Assembly.Location);
+        // The test assembly is the fixture: GitVersion writes its product version as
+        // "<version>+Branch.<name>.Sha.<hash>", so the read is a real metadata-bearing input.
+        var location = typeof(MaintenanceServiceTests).Assembly.Location;
+        var product = FileVersionInfo.GetVersionInfo(location).ProductVersion ?? string.Empty;
 
-        version.Should().NotBeNullOrEmpty();
-        version.Should().NotContain("+");
+        // Without the metadata in the input the rule below would pass while proving nothing.
+        product.Should().Contain("+", "the fixture must carry GitVersion metadata");
+        _service.ReadExeVersion(location).Should().Be(product.Split('+')[0]);
     }
 }

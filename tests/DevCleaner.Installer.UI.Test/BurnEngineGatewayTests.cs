@@ -69,12 +69,17 @@ public sealed class BurnEngineGatewayTests
     [Fact]
     public void Reads_pass_the_declared_values_through()
     {
-        var engine = new StubEngine().With("WixBundleVersion", "1.2.3").With("WixBundleInstalled", 1L);
+        var engine = new StubEngine().With("WixBundleVersion", "1.2.3")
+            .With("WixBundleInstalled", 1L)
+            .With("DeclaredZero", 0L);
         var gateway = new BurnEngineGateway(engine, new FakeBurnEventSource());
 
         gateway.GetVariableString("WixBundleVersion").Should().Be("1.2.3");
         gateway.GetVariableNumeric("WixBundleInstalled").Should().Be(1);
-        gateway.GetVariableNumeric("NotDeclared").Should().Be(0);
+        // A declared zero is a value and survives the read; an undeclared name is Burn's failure,
+        // which the gateway turns into null rather than into 0.
+        gateway.GetVariableNumeric("DeclaredZero").Should().Be(0);
+        gateway.GetVariableNumeric("NotDeclared").Should().BeNull();
     }
 
     [Fact]

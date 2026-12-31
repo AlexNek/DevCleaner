@@ -54,11 +54,12 @@ public sealed class OperatorLogTests
     public void The_default_path_is_the_operator_file_in_the_system_temp_folder()
     {
         // The shipped name is what the update flow's operator reads; constructing must not write.
-        var before = File.Exists(Path.Combine(Path.GetTempPath(), "devcleaner-relaunch.log"));
+        var expected = Path.Combine(Path.GetTempPath(), "devcleaner-relaunch.log");
+        var existedBefore = File.Exists(expected);
 
         var log = new OperatorLog();
-        log.Should().NotBeNull();
 
-        File.Exists(Path.Combine(Path.GetTempPath(), "devcleaner-relaunch.log")).Should().Be(before);
+        log.LogPath.Should().Be(expected);
+        File.Exists(expected).Should().Be(existedBefore);
     }
 }

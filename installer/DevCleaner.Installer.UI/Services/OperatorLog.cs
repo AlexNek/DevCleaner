@@ -11,23 +11,21 @@ public sealed class OperatorLog : IOperatorLog
 {
     private const string LogFileName = "devcleaner-relaunch.log";
 
-    private readonly string _path;
+    /// <summary>The file <see cref="Append"/> writes. Read-only, so the shipped default is checkable without creating it.</summary>
+    public string LogPath { get; }
 
     public OperatorLog()
         : this(Path.Combine(Path.GetTempPath(), LogFileName))
     {
     }
 
-    public OperatorLog(string path)
-    {
-        _path = path;
-    }
+    public OperatorLog(string path) => LogPath = path;
 
     public void Append(string line)
     {
         try
         {
-            File.AppendAllText(_path, $"{DateTime.Now:O} {line}\n");
+            File.AppendAllText(LogPath, $"{DateTime.Now:O} {line}\n");
         }
         catch
         {

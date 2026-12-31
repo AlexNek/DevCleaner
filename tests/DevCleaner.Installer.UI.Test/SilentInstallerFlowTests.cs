@@ -169,14 +169,17 @@ public sealed class SilentInstallerFlowTests
         var gateway = new FakeGateway();
         var launcher = new FakeLauncher();
         var log = new FakeLog();
+        var completed = new List<int>();
         var flow = new SilentInstallerFlow(gateway, launcher, _location, log, relaunchAfterInstall: false);
+        flow.Completed += completed.Add;
         _location.Present.Add(Exe);
         flow.Start(Handle, InstallerAction.UpdateReplace);
 
         gateway.Raise(new ApplyCompleted(0));
 
         log.Lines.Should().Equal("ApplyComplete status=0 relaunch=False");
-        _completed.Should().BeEmpty();
+        // This flow has its own gateway, so only its own completion event can answer for the code.
+        completed.Should().Equal(0);
         launcher.Detached.Should().BeEmpty();
     }
 }
