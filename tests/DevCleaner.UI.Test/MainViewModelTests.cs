@@ -389,6 +389,31 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Scan_holds_the_busy_guard_while_the_profile_save_runs_so_a_cleanup_cannot_start_alongside_it()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        gate!.Armed = true;
+        var main = harness.Main;
+
+        var scanTask = main.ScanCommand.ExecuteAsync(null);
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // IsBusy is the only guard between the two runs and neither command carries a CanExecute gate, so the
+        // scan must already hold the flag while it is still saving the profile off-thread.
+        main.IsScanning.Should().BeTrue();
+        main.IsBusy.Should().BeTrue();
+        await main.CleanupCommand.ExecuteAsync(null);
+        main.IsCleaning.Should().BeFalse();
+
+        gate.Release.Set();
+        await scanTask;
+
+        main.IsScanning.Should().BeFalse();
+        main.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
     public void Pause_command_is_disabled_when_idle_and_uses_pause_label()
     {
         var harness = new MainHarness();
@@ -1264,7 +1289,7 @@ public sealed class MainViewModelTests
         public MainViewModel CreateMain(bool initialize = true)
         {
             var settingsHandler = new SettingsHandler(SettingsStore);
-            var profileHandler = new ProfileHandler(Profiles, Sessions);
+            var profileHandler = new ProfileHandler(WrapProfileStore?.Invoke(Profiles) ?? Profiles, Sessions);
             var ruleAuthoring = new RuleAuthoringHandler(Rules);
             var scanWorkflow = new ScanWorkflowHandler(
                 Rules,
@@ -1313,6 +1338,12 @@ public sealed class MainViewModelTests
 
         /// <summary>The queue the most recently created main view model writes its sessions through.</summary>
         public SessionSaveQueue SaveQueue { get; private set; } = null!;
+
+        /// <summary>
+        /// Wraps the profile store the view model persists through; a test uses it to hold a profile save
+        /// off-thread and observe what the run guards do while that save is in flight.
+        /// </summary>
+        public Func<IProfileStore, IProfileStore>? WrapProfileStore { get; set; }
 
         /// <summary>Waits until every scheduled session write of the current queue has reached the store.</summary>
         public Task FlushAsync() => SaveQueue.FlushAsync();
@@ -1394,6 +1425,42 @@ public sealed class MainViewModelTests
         {
             return [];
         }
+    }
+
+    /// <summary>
+    /// Holds the first armed profile save off-thread so a test can observe the run guards while a scan is between
+    /// its busy-flag reservation and the scan itself (refactors/05: the scan's guard must already be held there).
+    /// </summary>
+    private sealed class GatedProfileStore : IProfileStore
+    {
+        private readonly IProfileStore _inner;
+        private int _held;
+
+        public GatedProfileStore(IProfileStore inner)
+        {
+            _inner = inner;
+        }
+
+        public bool Armed { get; set; }
+
+        public ManualResetEventSlim Entered { get; } = new(false);
+
+        public ManualResetEventSlim Release { get; } = new(false);
+
+        public IReadOnlyList<Profile> LoadProfiles() => _inner.LoadProfiles();
+
+        public void SaveProfile(Profile profile)
+        {
+            if (Armed && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                Entered.Set();
+                Release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            _inner.SaveProfile(profile);
+        }
+
+        public void DeleteProfile(string profileId) => _inner.DeleteProfile(profileId);
     }
 
     private sealed class GatedFileSystem : IFileSystemEnumerator, IDisposable
