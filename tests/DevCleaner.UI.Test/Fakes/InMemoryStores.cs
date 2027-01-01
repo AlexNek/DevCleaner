@@ -1,4 +1,5 @@
 using DevCleaner.Domain;
+using FluentAssertions;
 
 namespace DevCleaner.UI.Test.Fakes;
 
@@ -340,7 +341,8 @@ public sealed class GatedRuleStore : IRuleStore, IDisposable
         if (ArmSaves && Interlocked.Exchange(ref _heldSave, 1) == 0)
         {
             SaveEntered.Set();
-            SaveRelease.Wait(TimeSpan.FromSeconds(10));
+            SaveRelease.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+                "the test must release the held save; proceeding without the release would let the write run unheld and skip the overlap the test exercises");
         }
     }
 
@@ -349,7 +351,8 @@ public sealed class GatedRuleStore : IRuleStore, IDisposable
         if (ArmDeletes && Interlocked.Exchange(ref _heldDelete, 1) == 0)
         {
             DeleteEntered.Set();
-            DeleteRelease.Wait(TimeSpan.FromSeconds(10));
+            DeleteRelease.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+                "the test must release the held delete; proceeding without the release would let the write run unheld and skip the overlap the test exercises");
         }
     }
 }

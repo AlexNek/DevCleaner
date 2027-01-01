@@ -29,8 +29,9 @@ public sealed class ProfileCatalog(
     private Task _transitions = Task.CompletedTask;
 
     /// <summary>
-    /// The in-flight work the last selection change started (persist the outgoing profile, load the new fields,
-    /// then await what the raise set in motion); <see cref="Task.CompletedTask"/> when nothing is running.
+    /// The in-flight work the last selection change or catalog command started (persist the outgoing profile, load
+    /// the new fields, then await what the raise set in motion); <see cref="Task.CompletedTask"/> when nothing is
+    /// running.
     /// </summary>
     public Task PendingProfileSync { get; private set; } = Task.CompletedTask;
 
@@ -78,7 +79,14 @@ public sealed class ProfileCatalog(
     }
 
     /// <summary>Persists the current profile off the calling thread and returns the saved record.</summary>
-    public async Task<Profile?> SaveCurrentAsync()
+    public Task<Profile?> SaveCurrentAsync()
+    {
+        var queued = QueueOperation(SaveCurrentCoreAsync);
+        PendingProfileSync = queued;
+        return queued;
+    }
+
+    private async Task<Profile?> SaveCurrentCoreAsync()
     {
         if (_loadedProfile is null)
         {
@@ -149,7 +157,14 @@ public sealed class ProfileCatalog(
         PendingProfileSync = QueueTransition(value);
     }
 
-    public async Task NewProfileAsync()
+    public Task NewProfileAsync()
+    {
+        var queued = QueueOperation(NewProfileCoreAsync);
+        PendingProfileSync = queued;
+        return queued;
+    }
+
+    private async Task NewProfileCoreAsync()
     {
         await PersistLoadedAsync().ConfigureAwait(true);
         var profile = ProfileHandler.CreateProfile("New profile");
@@ -160,21 +175,49 @@ public sealed class ProfileCatalog(
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
     }
 
-    public async Task DeleteProfileAsync()
+    public Task DeleteProfileAsync()
     {
+        // The target and the confirmation are taken at request time, as before: the dialog runs a nested message
+        // frame, so asking inside the queued core would prompt after later commands had already moved the selection.
         var target = owner.SelectedProfile;
-        if (target is null) return;
+        if (target is null) return Task.CompletedTask;
 
         if (!dialogs.Confirm("Delete profile", $"Delete profile '{target.Name}'? This cannot be undone."))
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        var queued = QueueOperation(() => DeleteProfileCoreAsync(target));
+        PendingProfileSync = queued;
+        return queued;
+    }
+
+    private async Task DeleteProfileCoreAsync(Profile target)
+    {
+        // Suspending before the first await closes the window between the drain below and the selection move: a
+        // snapshot raised in that window (the mutation flush inside VoidAsync, or an edit during the file delete)
+        // would otherwise re-queue the deleted profile's session behind the drain and resurrect its file.
+        using var suspension = sessionSaveQueue.Suspend(target.Id);
         await sessionSaveQueue.VoidAsync(target.Id).ConfigureAwait(true);
         await profileHandler.DeleteProfileAsync(target.Id).ConfigureAwait(true);
         _isLoading = true;
-        owner.Profiles.Remove(target);
-        _isLoading = false;
+        try
+        {
+            // Removed by id: a command queued ahead of this one may have replaced the entry, so the object
+            // captured at request time is not necessarily the row still on screen.
+            for (var i = owner.Profiles.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(owner.Profiles[i].Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    owner.Profiles.RemoveAt(i);
+                }
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+
         _loadedProfile = null;
         if (owner.Profiles.Count == 0)
         {
@@ -223,23 +266,57 @@ public sealed class ProfileCatalog(
     }
 
     /// <summary>
+    /// Queues a catalog command (create, save, delete) behind the transitions and commands already running, so an
+    /// older save cannot flip the loaded profile or a list entry after a newer switch activated another one.
+    /// </summary>
+    private Task QueueOperation(Func<Task> operation)
+    {
+        var queued = RunQueuedAsync(operation, _transitions);
+        _transitions = queued;
+        return queued;
+    }
+
+    private Task<TResult> QueueOperation<TResult>(Func<Task<TResult>> operation)
+    {
+        var queued = RunQueuedAsync(operation, _transitions);
+        _transitions = queued;
+        return queued;
+    }
+
+    private static async Task RunQueuedAsync(Func<Task> operation, Task previous)
+    {
+        await AwaitPreviousAsync(previous).ConfigureAwait(true);
+        await operation().ConfigureAwait(true);
+    }
+
+    private static async Task<TResult> RunQueuedAsync<TResult>(Func<Task<TResult>> operation, Task previous)
+    {
+        await AwaitPreviousAsync(previous).ConfigureAwait(true);
+        return await operation().ConfigureAwait(true);
+    }
+
+    /// <summary>Waits for the operation queued before this one; a fault there must not strand this one.</summary>
+    private static async Task AwaitPreviousAsync(Task previous)
+    {
+        if (previous.IsCompleted) return;
+        try
+        {
+            await previous.ConfigureAwait(true);
+        }
+        catch
+        {
+            // An operation that faulted must not strand the ones queued behind it: the store still has to be
+            // written for whichever profile the user settles on.
+        }
+    }
+
+    /// <summary>
     /// One profile switch, started on the UI thread and resumed on it. It waits for the switch queued before it so
     /// the two never persist over each other, and stands down if the user has since asked for another profile.
     /// </summary>
     private async Task RunTransitionAsync(Profile requested, Task previous)
     {
-        if (!previous.IsCompleted)
-        {
-            try
-            {
-                await previous.ConfigureAwait(true);
-            }
-            catch
-            {
-                // A switch that faulted must not strand the ones queued behind it: the store still has to be
-                // written for whichever profile the user settles on.
-            }
-        }
+        await AwaitPreviousAsync(previous).ConfigureAwait(true);
 
         if (!string.Equals(_pendingTransition?.Id, requested.Id, StringComparison.OrdinalIgnoreCase)) return;
 
@@ -248,8 +325,19 @@ public sealed class ProfileCatalog(
         // already undone is what puts the editor and the persisted selection out of step.
         if (!string.Equals(_pendingTransition?.Id, requested.Id, StringComparison.OrdinalIgnoreCase)) return;
 
-        LoadProfileFields(requested);
-        owner.RaiseActiveProfileChanged(requested);
+        // The persist above (or a command that ran while this switch waited) may have replaced the captured entry
+        // with a newer record of the same id, so the selection is resolved against the latest record; when that
+        // record is already the loaded one, its fields stay as they are instead of being reloaded from the capture.
+        var latest = string.Equals(_loadedProfile?.Id, requested.Id, StringComparison.OrdinalIgnoreCase)
+            ? _loadedProfile!
+            : owner.Profiles.FirstOrDefault(profile =>
+                string.Equals(profile.Id, requested.Id, StringComparison.OrdinalIgnoreCase)) ?? requested;
+        if (!ReferenceEquals(latest, _loadedProfile))
+        {
+            LoadProfileFields(latest);
+        }
+
+        owner.RaiseActiveProfileChanged(latest);
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
     }
 

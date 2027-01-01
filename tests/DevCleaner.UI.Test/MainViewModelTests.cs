@@ -708,6 +708,86 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Once_closing_begins_no_new_scan_or_cleanup_run_is_accepted()
+    {
+        var harness = new MainHarness();
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        var savesBefore = harness.Profiles.SaveCalls;
+        var statusBefore = main.Progress.StatusText;
+        main.BeginClosing();
+
+        await main.ScanCommand.ExecuteAsync(null);
+        await main.CleanupCommand.ExecuteAsync(null);
+
+        main.IsBusy.Should().BeFalse();
+        harness.Profiles.SaveCalls.Should().Be(savesBefore, "a refused run returns before its profile save");
+        harness.HistoryStore.Runs.Should().BeEmpty("the refused cleanup never reaches its history write");
+        harness.Dialogs.CleanupConfirmations.Should().BeEmpty("the refused cleanup never reaches its confirmation");
+        main.Progress.StatusText.Should().Be(statusBefore, "a run refused at the guard reports nothing new");
+    }
+
+    [Fact]
+    public async Task Stop_cleanup_for_close_waits_for_a_pending_run_whose_profile_save_is_held()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        gate!.Armed = true;
+
+        // The cleanup is accepted before the close, then stalls inside its profile save. The old close only acted
+        // on an IsCleaning run and walked past this one; it now waits for the pending phase to settle too.
+        var cleanup = main.CleanupCommand.ExecuteAsync(null);
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the cleanup must be held inside its profile save");
+
+        main.BeginClosing();
+        var stop = main.StopCleanupForCloseAsync();
+        stop.IsCompleted.Should().BeFalse("the close waits for a pending run to settle, not only an executing one");
+        gate.Release.Set();
+        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+
+        main.IsBusy.Should().BeFalse("the reserved guard came back before the window went");
+        main.Progress.StatusText.Should().Be("Cleanup not started; the window is closing.");
+        harness.Recycle.RecycledPaths.Should().BeEmpty("the run may not start its execution once the close began");
+        harness.HistoryStore.Runs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_close_flush_bounds_a_held_session_write_and_reports_the_possible_loss()
+    {
+        GatedSessionWriteStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapSessionStore = store => gate = new GatedSessionWriteStore(store));
+        var main = harness.Main;
+        gate!.Armed = true;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Archive;
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the close must have a session write held to bound");
+
+        // The close waits for the queue with a bound: a stalled write may not hold the window open forever, and
+        // giving up is reported instead of starting a second writer of the same target.
+        var startedTicks = Environment.TickCount64;
+        await main.FlushSessionSaveForCloseAsync();
+        (Environment.TickCount64 - startedTicks).Should().BeLessThan(
+            (int)MainViewModel.CloseFlushTimeout.TotalMilliseconds + 3000,
+            "the close gives up on a stalled write within its bound instead of waiting on it");
+
+        harness.Dialogs.Messages.Should().ContainSingle(
+            message => message.Title == "Closing" && message.Message.Contains("may not have been saved", StringComparison.Ordinal));
+        gate.StartedWrites.Should().Be(1, "the timed-out close must not start a competing writer for the stalled snapshot");
+
+        // Retry behavior preserved: the queue's own writer is untouched, so the newer snapshot still lands.
+        gate.Release.Set();
+        await main.FlushSessionSaveAsync();
+        harness.Sessions.Load("p1")!.Findings.Should().ContainSingle().Which.Decision.Should().Be(CleanupDecision.Archive);
+    }
+
+    [Fact]
     public async Task Cancel_while_paused_resumes_the_gate_and_cancels_remaining_items()
     {
         GatedMeasureFileSystem? gate = null;
@@ -965,6 +1045,39 @@ public sealed class MainViewModelTests
         reloadedOverThePendingWrite.Should().BeFalse("the reload may not finish before the write it is meant to pick up");
         harness.SettingsStore.Settings.AgeThresholdDays.Should().Be(365);
         main.EffectiveAgeThresholdDays.Should().Be(365, "the record the dialog wrote is the one the app uses after it closes");
+    }
+
+    [Fact]
+    public async Task OpenSettings_waits_for_an_editor_write_that_is_still_running_when_the_dialog_closes()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapRuleStore = store => gate = new GatedRuleStore(store) { ArmSaves = true });
+        var main = harness.Main;
+        await main.PendingProfileSync;
+        SettingsViewModel? shown = null;
+
+        harness.Dialogs.OnShowSettings = settings =>
+        {
+            shown = settings;
+            // The custom-rule editor's Save keeps running on its own after the dialog window goes away.
+            _ = settings.CustomRules.SaveRuleCommand.ExecuteAsync(null);
+            return Task.CompletedTask;
+        };
+
+        var open = main.OpenSettingsCommand.ExecuteAsync(null);
+        gate!.SaveEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the editor's write must be in flight at the close");
+
+        // Unfixed, PendingPersistence covered only the two settings tabs, so the reload read the record while the
+        // editor's write was still running; fixed, it joins the editors' chains too.
+        var reloadedOverThePendingWrite = await ConditionAppearsAsync(
+            () => main.Progress.StatusText == "Settings reloaded.",
+            TimeSpan.FromSeconds(2));
+        gate.SaveRelease.Set();
+        await open;
+
+        reloadedOverThePendingWrite.Should().BeFalse("the reload may not finish before the editor write it is meant to pick up");
+        shown!.CustomRules.StatusMessage.Should().StartWith("Saved custom rule '", "the held editor save landed once released");
+        main.Progress.StatusText.Should().Be("Settings reloaded.", "the reload runs after the editor chain it now joins");
     }
 
     [Fact]
@@ -1485,7 +1598,7 @@ public sealed class MainViewModelTests
         {
             var settingsHandler = new SettingsHandler(WrapSettingsStore?.Invoke(SettingsStore) ?? SettingsStore);
             var profileHandler = new ProfileHandler(WrapProfileStore?.Invoke(Profiles) ?? Profiles, Sessions);
-            var ruleAuthoring = new RuleAuthoringHandler(Rules);
+            var ruleAuthoring = new RuleAuthoringHandler(WrapRuleStore?.Invoke(Rules) ?? Rules);
             var scanWorkflow = new ScanWorkflowHandler(
                 Rules,
                 FileSystem,
@@ -1539,6 +1652,12 @@ public sealed class MainViewModelTests
         /// off-thread and observe what the run guards do while that save is in flight.
         /// </summary>
         public Func<IProfileStore, IProfileStore>? WrapProfileStore { get; set; }
+
+        /// <summary>
+        /// Wraps the rule store the template and custom-rule editors persist through; a test uses it to hold an
+        /// editor write in flight and observe what the settings reload does before that write has landed.
+        /// </summary>
+        public Func<IRuleStore, IRuleStore>? WrapRuleStore { get; set; }
 
         /// <summary>
         /// Wraps the settings store the view model writes through; a test uses it to hold a settings write in
@@ -1667,6 +1786,49 @@ public sealed class MainViewModelTests
         }
 
         public void Save(ScanSession session) => _inner.Save(session);
+
+        public void Delete(string profileId) => _inner.Delete(profileId);
+    }
+
+    /// <summary>
+    /// Holds the first armed session write inside the store so a test can observe what the close sequence does
+    /// while a snapshot cannot land (refactors/05 pass 16: the close flush is bounded and must not start a second
+    /// writer of the stalled profile's file).
+    /// </summary>
+    private sealed class GatedSessionWriteStore : IScanSessionStore
+    {
+        private readonly IScanSessionStore _inner;
+        private int _held;
+
+        public GatedSessionWriteStore(IScanSessionStore inner)
+        {
+            _inner = inner;
+        }
+
+        public bool Armed { get; set; }
+
+        public ManualResetEventSlim Entered { get; } = new(false);
+
+        public ManualResetEventSlim Release { get; } = new(false);
+
+        /// <summary>How many writes have entered <see cref="Save"/>, including one still parked in the gate.</summary>
+        public int StartedWrites => Volatile.Read(ref _startedWrites);
+
+        private int _startedWrites;
+
+        public ScanSession? Load(string profileId) => _inner.Load(profileId);
+
+        public void Save(ScanSession session)
+        {
+            Interlocked.Increment(ref _startedWrites);
+            if (Armed && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                Entered.Set();
+                Release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            _inner.Save(session);
+        }
 
         public void Delete(string profileId) => _inner.Delete(profileId);
     }

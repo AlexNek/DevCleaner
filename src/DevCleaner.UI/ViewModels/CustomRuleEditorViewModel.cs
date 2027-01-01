@@ -16,6 +16,9 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private bool _loading;
 
+    /// <summary>The save/delete chain queued last; the next one waits for it, so writes cannot commit in reverse order.</summary>
+    private Task _operations = Task.CompletedTask;
+
     public CustomRuleEditorViewModel(RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
     {
         _ruleAuthoring = ruleAuthoring;
@@ -23,6 +26,9 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     public ObservableCollection<CustomRuleListItemViewModel> Rules { get; } = [];
+
+    /// <summary>The save or delete started last, including its persistence and list update; completed when idle.</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
 
     public IReadOnlyList<ScopeOption> ScopeOptions => ScopeOption.All;
 
@@ -92,7 +98,9 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveRuleAsync()
+    private Task SaveRuleAsync() => QueueOperation(SaveRuleCoreAsync);
+
+    private async Task SaveRuleCoreAsync()
     {
         var selected = SelectedRule;
         if (selected is null)
@@ -122,24 +130,31 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task DeleteRuleAsync()
+    private Task DeleteRuleAsync()
     {
+        // The row and the confirmation are taken at request time, as before: the dialog runs a nested message
+        // frame, and asking inside the queued body would prompt after earlier writes had already moved things on.
         var selected = SelectedRule;
         if (selected is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var target = selected.Rule;
         if (!_dialogs.Confirm("Delete custom rule", $"Delete custom rule '{target.Name}'? Profiles referencing it lose the rule."))
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        return QueueOperation(() => DeleteRuleCoreAsync(target));
+    }
+
+    private async Task DeleteRuleCoreAsync(CustomRule target)
+    {
         await _ruleAuthoring.DeleteCustomRuleAsync(target.Id).ConfigureAwait(true);
 
-        // Removed by the id that was deleted rather than by the row captured above: a save that completed during
-        // the delete replaced that row with a new list item, so the captured object was no longer in the list while
+        // Removed by the id that was deleted rather than by the row captured above: a save queued ahead of the
+        // delete replaced that row with a new list item, so the captured object was no longer in the list while
         // the rule it named still was. The selection only moves when it was still sitting on the deleted row —
         // otherwise the completion would drop the user off the rule they had gone on to.
         var selectionWasOnTarget = SelectedRule is null
@@ -171,6 +186,35 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
         }
 
         StatusMessage = $"Deleted custom rule '{target.Name}'.";
+    }
+
+    /// <summary>
+    /// Queues a save or delete behind the one already running, including its persistence and list update, so a
+    /// held save completing after a delete cannot commit in reverse order and put the deleted row back.
+    /// </summary>
+    private Task QueueOperation(Func<Task> operation)
+    {
+        var queued = RunQueuedAsync(operation, _operations);
+        _operations = queued;
+        PendingSave = queued;
+        return queued;
+    }
+
+    private static async Task RunQueuedAsync(Func<Task> operation, Task previous)
+    {
+        if (!previous.IsCompleted)
+        {
+            try
+            {
+                await previous.ConfigureAwait(true);
+            }
+            catch
+            {
+                // A write that faulted must not strand the operations queued behind it.
+            }
+        }
+
+        await operation().ConfigureAwait(true);
     }
 
     private void ReplaceAndSelect(

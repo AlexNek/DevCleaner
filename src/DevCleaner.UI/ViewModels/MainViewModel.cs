@@ -105,6 +105,15 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
 
     public bool IsIdle => !IsBusy;
 
+    /// <summary>How long the close sequence waits for the queued session writes before it lets the window go.</summary>
+    public static readonly TimeSpan CloseFlushTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>True once <see cref="BeginClosing"/> has run; the run coordinators refuse new scans and cleanups while it is set.</summary>
+    public bool IsClosing { get; private set; }
+
+    /// <summary>Marks the start of the close sequence so no new run is accepted while the window settles and flushes.</summary>
+    public void BeginClosing() => IsClosing = true;
+
     public int EffectiveAgeThresholdDays => ProfileEditor.ParseAgeThresholdDays() ?? _session.AgeThresholdDays;
 
     /// <summary>Label of the cleanup action, showing how many findings are currently marked for action.</summary>
@@ -155,6 +164,23 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
 
     /// <summary>Waits for the queued discovery-session writes to reach the store before the window closes.</summary>
     public Task FlushSessionSaveAsync() => _session.FlushSessionSaveAsync();
+
+    /// <summary>
+    /// The close sequence's flush: waits for the queued session writes for at most <see cref="CloseFlushTimeout"/>
+    /// so a stalled disk write cannot hold the window open forever. On a timeout the user is told the latest
+    /// snapshot may not have been saved; no competing writer is started — the queue's own disposal flush still
+    /// retries what it can on exit.
+    /// </summary>
+    public async Task FlushSessionSaveForCloseAsync()
+    {
+        var flush = FlushSessionSaveAsync();
+        if (await Task.WhenAny(flush, Task.Delay(CloseFlushTimeout)).ConfigureAwait(true) == flush)
+        {
+            return;
+        }
+
+        _dialogs.ShowMessage("Closing", "The latest discovery session snapshot may not have been saved.");
+    }
 
     [RelayCommand]
     private Task OpenSettingsAsync() => _session.RefreshSettingsAsync();

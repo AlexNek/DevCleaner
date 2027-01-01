@@ -17,6 +17,9 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private bool _loading;
 
+    /// <summary>The save/delete chain queued last; the next one waits for it, so writes cannot commit in reverse order.</summary>
+    private Task _operations = Task.CompletedTask;
+
     public TemplateEditorViewModel(RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
     {
         _ruleAuthoring = ruleAuthoring;
@@ -24,6 +27,9 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     public ObservableCollection<TemplateListItemViewModel> Templates { get; } = [];
+
+    /// <summary>The save or delete started last, including its persistence and list update; completed when idle.</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
 
     public IReadOnlyList<ScopeOption> ScopeOptions => ScopeOption.All;
 
@@ -115,7 +121,9 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveTemplateAsync()
+    private Task SaveTemplateAsync() => QueueOperation(SaveTemplateCoreAsync);
+
+    private async Task SaveTemplateCoreAsync()
     {
         var selected = SelectedTemplate;
         if (selected is null)
@@ -151,30 +159,37 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task DeleteTemplateAsync()
+    private Task DeleteTemplateAsync()
     {
+        // The row and the confirmation are taken at request time, as before: the dialog runs a nested message
+        // frame, and asking inside the queued body would prompt after earlier writes had already moved things on.
         var selected = SelectedTemplate;
         if (selected is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (selected.Template.IsBuiltIn)
         {
             StatusMessage = "Built-in templates cannot be deleted.";
-            return;
+            return Task.CompletedTask;
         }
 
         var target = selected.Template;
         if (!_dialogs.Confirm("Delete template", $"Delete user template '{target.Name}'? Roots referencing it lose the rule."))
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        return QueueOperation(() => DeleteTemplateCoreAsync(target));
+    }
+
+    private async Task DeleteTemplateCoreAsync(CleanupTemplate target)
+    {
         await _ruleAuthoring.DeleteUserTemplateAsync(target.Id).ConfigureAwait(true);
 
-        // Removed by the id that was deleted rather than by the row captured above: a save that completed during
-        // the delete replaced that row with a new list item, so the captured object was no longer in the list while
+        // Removed by the id that was deleted rather than by the row captured above: a save queued ahead of the
+        // delete replaced that row with a new list item, so the captured object was no longer in the list while
         // the template it named still was. The selection only moves when it was still sitting on the deleted row —
         // otherwise the completion would drop the user off the template they had gone on to.
         var selectionWasOnTarget = SelectedTemplate is null
@@ -206,6 +221,35 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         }
 
         StatusMessage = $"Deleted template '{target.Name}'.";
+    }
+
+    /// <summary>
+    /// Queues a save or delete behind the one already running, including its persistence and list update, so a
+    /// held save completing after a delete cannot commit in reverse order and put the deleted row back.
+    /// </summary>
+    private Task QueueOperation(Func<Task> operation)
+    {
+        var queued = RunQueuedAsync(operation, _operations);
+        _operations = queued;
+        PendingSave = queued;
+        return queued;
+    }
+
+    private static async Task RunQueuedAsync(Func<Task> operation, Task previous)
+    {
+        if (!previous.IsCompleted)
+        {
+            try
+            {
+                await previous.ConfigureAwait(true);
+            }
+            catch
+            {
+                // A write that faulted must not strand the operations queued behind it.
+            }
+        }
+
+        await operation().ConfigureAwait(true);
     }
 
     private void ReplaceAndSelect(

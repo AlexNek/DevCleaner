@@ -151,6 +151,57 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
+    public async Task A_save_started_during_a_pending_switch_lands_after_it_and_keeps_the_new_selection()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new Harness(wrapProfiles: store => gate = new GatedProfileStore(store));
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        await harness.ViewModel.InitializeAsync(new UserSettings { ActiveProfileId = "p1" });
+        gate!.Armed = true;
+
+        // The switch to p2 starts persisting p1 and is held inside that write; the save is issued while it runs.
+        // Queued behind the switch, the save must not come back over the newly activated profile the way an
+        // unserialized one did — capturing its record back as loaded and selected.
+        harness.ViewModel.SelectedProfile = harness.ViewModel.Profiles[1];
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the selection transition must be inside the profile write");
+
+        var save = harness.ViewModel.SaveCurrentAsync();
+        save.IsCompleted.Should().BeFalse("the save is serialized behind the held transition");
+        gate.Release.Set();
+        await Task.WhenAll(harness.ViewModel.PendingProfileSync, save);
+
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p2", "an older save may not replace a newly activated profile");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Two");
+    }
+
+    [Fact]
+    public async Task A_switch_back_to_the_profile_already_loaded_keeps_the_fields_that_persist_wrote()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new Harness(wrapProfiles: store => gate = new GatedProfileStore(store));
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        await harness.ViewModel.InitializeAsync(new UserSettings { ActiveProfileId = "p1" });
+        gate!.Armed = true;
+
+        // The user undoes a switch while its write is still held and renames the profile they came back to. The
+        // queued switch is therefore for the record that is already loaded: it has to keep the fields its own
+        // persist just wrote instead of reloading the entry as it looked when the selection changed.
+        harness.ViewModel.SelectedProfile = harness.ViewModel.Profiles[1];
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the switch away must be inside the profile write");
+        harness.ViewModel.SelectedProfile = harness.ViewModel.Profiles[0];
+        harness.ViewModel.Fields.ProfileName = "Renamed";
+        gate.Release.Set();
+        await harness.ViewModel.PendingProfileSync;
+
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p1");
+        harness.ProfileStore.SavedProfiles[^1].Name.Should().Be("Renamed", "the undone switch persisted the record it came back to");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Renamed",
+            "a switch to the profile already loaded may not reload the captured entry over the fields that write just landed");
+    }
+
+    [Fact]
     public async Task Selecting_another_profile_persists_the_loaded_one_and_loads_the_new_fields()
     {
         var harness = new Harness();
@@ -459,6 +510,40 @@ public sealed class ProfileEditorViewModelTests
         };
     }
 
+    /// <summary>
+    /// Wraps a profile store and holds the first armed write on a pool thread until the test releases it, so a
+    /// fact controls what the catalog does while a persist is still in flight.
+    /// </summary>
+    private sealed class GatedProfileStore : IProfileStore
+    {
+        private readonly IProfileStore _inner;
+        private int _held;
+
+        public GatedProfileStore(IProfileStore inner) => _inner = inner;
+
+        public bool Armed { get; set; }
+
+        public ManualResetEventSlim Entered { get; } = new(false);
+
+        public ManualResetEventSlim Release { get; } = new(false);
+
+        public IReadOnlyList<Profile> LoadProfiles() => _inner.LoadProfiles();
+
+        public void SaveProfile(Profile profile)
+        {
+            if (Armed && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                Entered.Set();
+                Release.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue(
+                    "the test must release the held profile write; continuing on a timeout would run the persist unheld and skip the overlap the fact exercises");
+            }
+
+            _inner.SaveProfile(profile);
+        }
+
+        public void DeleteProfile(string profileId) => _inner.DeleteProfile(profileId);
+    }
+
     private sealed class Harness
     {
         public InMemoryRuleStore Rules { get; } = InMemoryRuleStore.WithDotnetAndRules();
@@ -469,10 +554,10 @@ public sealed class ProfileEditorViewModelTests
 
         public ProfileEditorViewModel ViewModel { get; }
 
-        public Harness()
+        public Harness(Func<IProfileStore, IProfileStore>? wrapProfiles = null)
         {
             ViewModel = new ProfileEditorViewModel(
-                new ProfileHandler(ProfileStore),
+                new ProfileHandler(wrapProfiles?.Invoke(ProfileStore) ?? ProfileStore),
                 new RuleAuthoringHandler(Rules),
                 Dialogs,
                 new SessionSaveQueue(

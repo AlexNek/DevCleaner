@@ -24,6 +24,7 @@ public sealed class CleanupRunCoordinator(
     private CancellationTokenSource? _cleanupCancellation;
     private PauseGate? _cleanupPause;
     private TaskCompletionSource<bool>? _cleanupCompletion;
+    private Task _activeRun = Task.CompletedTask;
     private IMainRunContext _context = null!;
 
     /// <summary>True when marked findings were left for a later run, read by the cleanup command label.</summary>
@@ -38,10 +39,17 @@ public sealed class CleanupRunCoordinator(
     /// <summary>Records the paused-for-later result a restored session carried.</summary>
     public void ReportRestoredPaused(bool pausedForLater) => PausedForLater = pausedForLater;
 
-    public async Task RunAsync()
+    public Task RunAsync()
     {
-        if (_context.IsBusy) return;
+        if (_context.IsBusy || _context.IsClosing) return Task.CompletedTask;
 
+        var run = RunCoreAsync();
+        _activeRun = run;
+        return run;
+    }
+
+    private async Task RunCoreAsync()
+    {
         // Reserve the run before the first off-thread step, the way ScanRunCoordinator reserves its own. IsBusy is
         // the only mutual exclusion between the two runs, SaveCurrentAsync yields, and the confirmation below runs
         // a nested message frame, so leaving the guard free across them let a scan clear the findings, delete the
@@ -74,6 +82,14 @@ public sealed class CleanupRunCoordinator(
             if (!decision.Confirmed)
             {
                 progress.StatusText = "Cleanup cancelled before any change was made.";
+                return;
+            }
+
+            if (_context.IsClosing)
+            {
+                // The close began while this run was reserved (its profile save held at the store gate, say):
+                // starting the execution now would race the window's final flush instead of settling before it.
+                progress.StatusText = "Cleanup not started; the window is closing.";
                 return;
             }
 
@@ -196,20 +212,27 @@ public sealed class CleanupRunCoordinator(
     /// <summary>
     /// Stops an active cleanup run after the current item without cancelling the remaining items: the
     /// processed items are saved to history and the session, the remaining marked findings stay ready for
-    /// a later run, and the task completes when the run has wound down.
+    /// a later run, and the task completes when the run has wound down. A run still in its pending phase (the
+    /// profile save ahead of the confirmation) is settled the same way, so the close never interrupts a run
+    /// before its history and session state are written.
     /// </summary>
     public async Task StopForCloseAsync()
     {
-        var completion = _cleanupCompletion;
-        if (!_context.IsCleaning || completion is null) return;
         var pauseGate = _cleanupPause;
-        if (pauseGate is not null)
+        if (pauseGate is not null && _context.IsCleaning)
         {
             pauseGate.StopForLater();
             progress.MarkCleanupStopping();
         }
 
-        await completion.Task.ConfigureAwait(true);
+        try
+        {
+            await _activeRun.ConfigureAwait(true);
+        }
+        catch
+        {
+            // The run reports its own failure through the status line and a dialog; closing does not repeat it.
+        }
     }
 
     private void OnCleanupGatePaused()

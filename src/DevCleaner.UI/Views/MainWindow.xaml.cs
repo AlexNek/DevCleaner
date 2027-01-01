@@ -59,19 +59,22 @@ public partial class MainWindow : FluentWindow
         e.Cancel = true;
         _isFinishingClose = true;
         _closeSequenceStarted = true;
+        viewModel.BeginClosing();
         try
         {
-            if (viewModel.IsCleaning)
-            {
-                await viewModel.StopCleanupForCloseAsync();
-            }
-
-            await viewModel.FlushSessionSaveAsync();
+            // Settle a pending or active cleanup first — also one whose profile save is still held — so the
+            // history and session writes it makes on winding down are covered by the flush below, and BeginClosing
+            // above keeps any new run out while the sequence waits.
+            await viewModel.StopCleanupForCloseAsync();
+            await viewModel.FlushSessionSaveForCloseAsync();
         }
         finally
         {
             _isFinishingClose = false;
-            Close();
+            // Deferred through the dispatcher so the close runs after this Closing event has returned. Awaiting a
+            // task that was already complete resumes this handler synchronously, and calling Close() here re-entered
+            // the Closing event from inside itself — the idle window with an empty queue never went away.
+            _ = Dispatcher.BeginInvoke(new Action(Close), System.Windows.Threading.DispatcherPriority.Background);
         }
     }
 

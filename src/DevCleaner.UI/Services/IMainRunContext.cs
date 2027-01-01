@@ -31,6 +31,9 @@ public interface IMainRunContext
     /// <summary>True while a scan runs, a cleanup runs, or a cleanup has reserved the guard ahead of its run.</summary>
     bool IsBusy { get; }
 
+    /// <summary>True once the window's close sequence has begun; no new scan or cleanup run may start.</summary>
+    bool IsClosing { get; }
+
     /// <summary>Re-raises <c>PropertyChanged</c> for the computed cleanup command label.</summary>
     void RaiseCleanupCommandTextChanged();
 }

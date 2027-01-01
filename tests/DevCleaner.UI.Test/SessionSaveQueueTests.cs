@@ -81,6 +81,28 @@ public sealed class SessionSaveQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task A_suspended_profile_drops_snapshots_until_the_suspension_is_released()
+    {
+        // The delete flow suspends its profile before its first await so a raise in the drain-to-selection window
+        // cannot queue the deleted profile's snapshot back behind the drain.
+        var suspension = _queue.Suspend("p1");
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(1)));
+        _queue.Schedule("p2", Snapshot(TimeSpan.FromSeconds(2)));
+
+        await _queue.FlushAsync();
+
+        _store.Load("p1").Should().BeNull("a snapshot for a profile whose deletion is in progress is dropped, not queued");
+        _store.Load("p2").Should().NotBeNull("suspending one profile leaves the other profiles writing");
+        _logger.Messages.Should().Contain(message => message.Contains("deletion is in progress", StringComparison.Ordinal));
+
+        suspension.Dispose();
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(3)));
+        await _queue.FlushAsync();
+
+        _store.Load("p1").Should().NotBeNull("once the delete finished the profile may save sessions again");
+    }
+
+    [Fact]
     public void FlushAsync_completes_only_once_the_pending_write_is_done()
     {
         _store.BlockWrites = true;

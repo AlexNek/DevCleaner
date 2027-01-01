@@ -76,6 +76,12 @@ public sealed class SettingsViewModelTests
 
         // Both buttons live in the same modal window, so the second save is issued while the first is off-thread.
         var visibilityRun = visibility.SaveCommand.ExecuteAsync(null);
+        // Scheduling control, not a snapshot check: give the second save's worker a bounded window to reach the
+        // store while the first read is still held. An unserialised handler issues that read within microseconds
+        // of the pool picking the work up, so a hit on this signal proves the lost-update race; the immediate
+        // LoadCount read below could otherwise pass simply because the second worker had not been scheduled yet.
+        store.OverlapEntered.Wait(TimeSpan.FromMilliseconds(500)).Should().BeFalse(
+            "the second save must wait for the first writer's chain slot instead of reading alongside the held read");
         // Chained-writer check: while the first save still owns the handler's ordered writer, the second cannot
         // begin its own read. Without serialization the second reads the pre-change record here and its write
         // silently drops the first's — a lost update the eventual value assertions would otherwise miss.
@@ -119,6 +125,9 @@ public sealed class SettingsViewModelTests
 
         public ManualResetEventSlim Release { get; } = new(false);
 
+        /// <summary>Set the instant a read arrives while the first one is still held — the overlap a serialized writer never allows.</summary>
+        public ManualResetEventSlim OverlapEntered { get; } = new(false);
+
         public UserSettings Load()
         {
             Interlocked.Increment(ref _loadCount);
@@ -133,6 +142,12 @@ public sealed class SettingsViewModelTests
                 // synchronization that never resolves is itself a test bug, and a passing assertion downstream
                 // would hide it.
                 Release.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the test must release the gate before its own window closes");
+            }
+            else if (!Release.IsSet)
+            {
+                // A second read overlapping the one still parked in the gate: the chained writer must keep this
+                // from ever happening, and the test watches the signal to know its witness was in play.
+                OverlapEntered.Set();
             }
 
             return captured;

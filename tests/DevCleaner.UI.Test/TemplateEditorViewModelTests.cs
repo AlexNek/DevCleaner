@@ -320,7 +320,7 @@ public sealed class TemplateEditorViewModelTests
     }
 
     [Fact]
-    public async Task A_delete_that_lands_after_the_row_was_replaced_removes_the_row_of_the_deleted_id()
+    public async Task A_delete_requested_while_a_save_is_held_leaves_the_file_and_the_row_gone()
     {
         GatedRuleStore? gate = null;
         var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
@@ -328,20 +328,24 @@ public sealed class TemplateEditorViewModelTests
         await vm.LoadAsync();
         vm.SelectedTemplate = vm.Templates[2];
         harness.Dialogs.ConfirmResult = true;
-        gate!.ArmDeletes = true;
+        gate!.ArmSaves = true;
 
-        var delete = vm.DeleteTemplateCommand.ExecuteAsync(null);
-        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        var save = vm.SaveTemplateCommand.ExecuteAsync(null);
+        gate.SaveEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
 
-        // A save that completes inside the delete's window replaces the row with a new list item, so the object the
-        // delete captured is no longer the one on screen while the template it named still is.
+        // The delete is requested while the save is still held at the store. The chain runs the two in request
+        // order, so they cannot commit in reverse — the outcome is the same whichever order the writes land.
         vm.Name = "My cache renamed";
-        await vm.SaveTemplateCommand.ExecuteAsync(null);
-        gate.DeleteRelease.Set();
-        await delete;
+        var delete = vm.DeleteTemplateCommand.ExecuteAsync(null);
+        delete.IsCompleted.Should().BeFalse("the delete is serialized behind the save still held at the store");
 
-        vm.Templates.Select(item => item.Template.Id).Should()
-            .Equal(new[] { "dotnet", "javascript-typescript" }, "the delete removes the template it deleted, not the list item it happened to capture");
+        gate.SaveRelease.Set();
+        await Task.WhenAll(save, delete);
+
+        vm.Templates.Select(item => item.Template.Id).Should().Equal(new[] { "dotnet", "javascript-typescript" },
+            "after both commands finish the deleted template's row is gone, not re-added by the save that completed last");
+        harness.Rules.UserTemplates.Should().BeEmpty();
+        harness.Rules.DeletedTemplates.Should().Equal("user-a");
         vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
         vm.Name.Should().Be(".NET / C#");
     }

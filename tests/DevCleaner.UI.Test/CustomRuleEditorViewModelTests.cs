@@ -259,7 +259,7 @@ public sealed class CustomRuleEditorViewModelTests
     }
 
     [Fact]
-    public async Task A_delete_that_lands_after_the_row_was_replaced_removes_the_row_of_the_deleted_id()
+    public async Task A_delete_requested_while_a_save_is_held_leaves_the_file_and_the_row_gone()
     {
         GatedRuleStore? gate = null;
         var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
@@ -267,20 +267,25 @@ public sealed class CustomRuleEditorViewModelTests
         var vm = harness.ViewModel;
         await vm.LoadAsync();
         harness.Dialogs.ConfirmResult = true;
-        gate!.ArmDeletes = true;
+        gate!.ArmSaves = true;
 
-        var delete = vm.DeleteRuleCommand.ExecuteAsync(null);
-        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        var save = vm.SaveRuleCommand.ExecuteAsync(null);
+        gate.SaveEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
 
-        // A save that completes inside the delete's window replaces the row with a new list item, so the object the
-        // delete captured is no longer the one on screen while the rule it named still is.
+        // The delete is requested while the save is still held at the store. The chain runs the two in request
+        // order, so they cannot commit in reverse — the outcome is the same whichever order the writes land.
         vm.Name = "Rule 1 renamed";
-        await vm.SaveRuleCommand.ExecuteAsync(null);
-        gate.DeleteRelease.Set();
-        await delete;
+        var delete = vm.DeleteRuleCommand.ExecuteAsync(null);
+        delete.IsCompleted.Should().BeFalse("the delete is serialized behind the save still held at the store");
+
+        gate.SaveRelease.Set();
+        await Task.WhenAll(save, delete);
 
         vm.Rules.Select(item => item.Rule.Id).Should().Equal(new[] { "rule-2" },
-            "the delete removes the rule it deleted, not the list item it happened to capture");
+            "after both commands finish the deleted rule's row is gone, not re-added by the save that completed last");
+        harness.Rules.CustomRules.Select(rule => rule.Id).Should().Equal(new[] { "rule-2" },
+            "and the rule's file is absent from the store as well");
+        harness.Rules.DeletedRules.Should().Equal("rule-1");
         vm.SelectedRule!.Rule.Id.Should().Be("rule-2");
         vm.Name.Should().Be("Rule 2");
     }

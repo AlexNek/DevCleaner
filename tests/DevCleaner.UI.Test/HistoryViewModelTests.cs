@@ -341,7 +341,8 @@ public sealed class HistoryViewModelTests
             if (ArmIndexLoads && Interlocked.Exchange(ref _heldIndex, 1) == 0)
             {
                 IndexEntered.Set();
-                IndexRelease.Wait(TimeSpan.FromSeconds(10));
+                IndexRelease.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+                    "the test must release the held index read; continuing on a timeout would apply the captured result unheld and skip the overlap the test exercises");
             }
 
             return loaded;
@@ -353,7 +354,8 @@ public sealed class HistoryViewModelTests
             if (ArmRunLoads && Interlocked.Exchange(ref _heldRun, 1) == 0)
             {
                 RunEntered.Set();
-                RunRelease.Wait(TimeSpan.FromSeconds(10));
+                RunRelease.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+                    "the test must release the held run read; continuing on a timeout would apply the captured result unheld and skip the overlap the test exercises");
             }
 
             return loaded;

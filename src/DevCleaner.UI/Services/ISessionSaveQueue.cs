@@ -33,6 +33,14 @@ public interface ISessionSaveQueue : IDisposable
     /// </summary>
     Task VoidAsync(string profileId);
 
+    /// <summary>
+    /// Suspends snapshots scheduled for <paramref name="profileId"/> — <see cref="Schedule"/> drops them instead of
+    /// queueing — until the returned token is disposed. A caller whose delete spans more than the queue's drain
+    /// (<see cref="VoidAsync"/> followed by the file delete itself) takes this before its first await, so no raise
+    /// in that window can queue a new snapshot of the deleted profile behind the drain.
+    /// </summary>
+    IDisposable Suspend(string profileId);
+
     /// <summary>Completes when nothing is pending and no write is in flight.</summary>
     Task FlushAsync();
 }

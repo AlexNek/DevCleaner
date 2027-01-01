@@ -32,7 +32,7 @@ public sealed class ScanRunCoordinator(
 
     public async Task RunAsync()
     {
-        if (_context.IsBusy) return;
+        if (_context.IsBusy || _context.IsClosing) return;
 
         // Reserve the run before the first off-thread step. The scan and the cleanup guard each other only through
         // IsBusy, and SaveCurrentAsync yields, so leaving the flag unset during the profile save would let a
@@ -51,6 +51,14 @@ public sealed class ScanRunCoordinator(
         {
             ReleaseReservedRun();
             progress.StatusText = "Add at least one root folder to the profile before scanning.";
+            return;
+        }
+
+        if (_context.IsClosing)
+        {
+            // The close began while this scan's profile save was still in flight; starting a session now would
+            // queue snapshots the window's final flush has no reason to wait for.
+            ReleaseReservedRun();
             return;
         }
 

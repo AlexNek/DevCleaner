@@ -18,6 +18,7 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
 
     private readonly object _gate = new();
     private readonly Dictionary<string, SessionSnapshot> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _suspended = new(StringComparer.OrdinalIgnoreCase);
     private readonly ManualResetEventSlim _drained = new(true);
     private Task? _inFlight;
     private bool _disposed;
@@ -33,11 +34,31 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
                 return;
             }
 
+            // A delete that spans more than the drain suspends its profile before its first await; a raise landing
+            // in that window must not queue the deleted profile's state back behind it.
+            if (_suspended.Contains(profileId))
+            {
+                logger.LogDebug("Ignored a session save for profile {ProfileId}: its deletion is in progress", profileId);
+                return;
+            }
+
             // Last write wins: one pending snapshot per profile, whatever the number of raises behind it.
             _pending[profileId] = snapshot;
             _drained.Reset();
             _inFlight ??= Task.Run(RunConsumerAsync);
         }
+    }
+
+    /// <inheritdoc />
+    public IDisposable Suspend(string profileId)
+    {
+        lock (_gate)
+        {
+            _suspended.Add(profileId);
+            _pending.Remove(profileId);
+        }
+
+        return new Suspension(this, profileId);
     }
 
     /// <inheritdoc />
@@ -146,6 +167,18 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
             catch (Exception ex)
             {
                 logger.LogError(ex, "Saving the discovery session of profile {ProfileId} failed", next.Key);
+            }
+        }
+    }
+
+    /// <summary>Releases the <see cref="Suspend"/> hold on one profile; disposing it twice changes nothing.</summary>
+    private sealed class Suspension(SessionSaveQueue queue, string profileId) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (queue._gate)
+            {
+                queue._suspended.Remove(profileId);
             }
         }
     }
