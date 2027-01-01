@@ -121,24 +121,30 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task SaveTemplateAsync() => QueueOperation(SaveTemplateCoreAsync);
-
-    private async Task SaveTemplateCoreAsync()
+    private Task SaveTemplateAsync()
     {
+        // The row, its read-only guard and the draft are taken at request time: a save queued behind another write
+        // must persist the template the user was looking at when they clicked, not whatever row or draft the
+        // editor has since moved to.
         var selected = SelectedTemplate;
         if (selected is null)
         {
             StatusMessage = "Select a template to save.";
-            return;
+            return Task.CompletedTask;
         }
 
         if (selected.Template.IsBuiltIn)
         {
             StatusMessage = "Built-in templates are read-only; duplicate it into a user template first.";
-            return;
+            return Task.CompletedTask;
         }
 
         var draft = CurrentDraft();
+        return QueueOperation(() => SaveTemplateCoreAsync(selected, draft));
+    }
+
+    private async Task SaveTemplateCoreAsync(TemplateListItemViewModel selected, TemplateDraft draft)
+    {
         var template = draft.ApplyTo(selected.Template);
         var result = await _ruleAuthoring.SaveTemplateAsync(template).ConfigureAwait(true);
         if (!result.Saved)

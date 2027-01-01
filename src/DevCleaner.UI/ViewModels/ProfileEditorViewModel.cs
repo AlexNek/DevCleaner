@@ -80,6 +80,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     /// <summary>Persists the current profile off the UI thread and returns the saved record.</summary>
     public Task<Profile?> SaveCurrentAsync() => _catalog.SaveCurrentAsync();
 
+    /// <summary>Queues a sidebar root mutation together with the profile save that persists it.</summary>
+    internal Task MutateRootsAndSaveAsync(string profileId, Func<(bool Changed, string? Message)> mutate)
+        => _catalog.MutateRootsAndSaveAsync(profileId, mutate);
+
     /// <summary>Adopts a profile persisted by another workflow (for example an added exclusion).</summary>
     public void ApplyExternalProfile(Profile profile) => _catalog.ApplyExternalProfile(profile);
 

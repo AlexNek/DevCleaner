@@ -759,6 +759,41 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Stop_cleanup_for_close_gives_up_on_a_pending_run_held_past_its_deadline()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        gate!.Armed = true;
+        var cleanup = main.CleanupCommand.ExecuteAsync(null);
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the cleanup must be held inside its profile save");
+
+        main.BeginClosing();
+        var startedTicks = Environment.TickCount64;
+        var stop = main.StopCleanupForCloseAsync();
+
+        // The close waits on the pending phase only up to its deadline: a profile write that never returns may
+        // not keep the window alive past that bound, and the late save must not be allowed to start the execution.
+        await stop.WaitAsync(TimeSpan.FromMilliseconds(
+            (int)CleanupRunCoordinator.PendingCloseDeadline.TotalMilliseconds + 3000));
+        (Environment.TickCount64 - startedTicks).Should().BeGreaterThanOrEqualTo(
+            (int)CleanupRunCoordinator.PendingCloseDeadline.TotalMilliseconds - 200,
+            "the close gives up only when its deadline expires, not before");
+        main.Progress.StatusText.Should().Be("Cleanup did not settle before close; abandoning the pending run.");
+        main.IsCleaning.Should().BeFalse();
+        harness.Recycle.RecycledPaths.Should().BeEmpty();
+
+        gate.Release.Set();
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+        main.Progress.StatusText.Should().Be("Cleanup not started; the window is closing.",
+            "the late completion reaches the closing guard and never starts the execution");
+        harness.HistoryStore.Runs.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task The_close_flush_bounds_a_held_session_write_and_reports_the_possible_loss()
     {
         GatedSessionWriteStore? gate = null;

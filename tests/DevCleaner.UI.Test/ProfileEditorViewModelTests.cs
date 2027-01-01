@@ -499,6 +499,32 @@ public sealed class ProfileEditorViewModelTests
         harness.ViewModel.CurrentProfile()!.AgeThresholdDays.Should().Be(42);
     }
 
+    [Fact]
+    public async Task A_save_held_before_a_switch_lands_without_replacing_the_new_selection()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new Harness(wrapProfiles: store => gate = new GatedProfileStore(store));
+        harness.ProfileStore.SaveProfile(Profile("p1", "One", @"C:\test\one"));
+        harness.ProfileStore.SaveProfile(Profile("p2", "Two", @"C:\test\two"));
+        await harness.ViewModel.InitializeAsync(new UserSettings { ActiveProfileId = "p1" });
+        gate!.Armed = true;
+
+        // The save is issued first and held inside its write; then the user selects another profile, queueing the
+        // transition behind the save. When the save lands it must not pull the ComboBox back to the row the user
+        // just left, and the transition that follows must still finish loading the newly selected profile.
+        var save = harness.ViewModel.SaveCurrentAsync();
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the save must be held inside its profile write");
+        harness.ViewModel.SelectedProfile = harness.ViewModel.Profiles[1];
+
+        gate.Release.Set();
+        await Task.WhenAll(save, harness.ViewModel.PendingProfileSync);
+
+        harness.ViewModel.SelectedProfile!.Id.Should().Be("p2",
+            "an older save landing after the click may not replace the newly selected profile");
+        harness.ViewModel.Fields.ProfileName.Should().Be("Two",
+            "the winning transition must finish loading the newly selected profile's fields");
+    }
+
     private static Profile Profile(string id, string name, string rootPath)
     {
         return new Profile

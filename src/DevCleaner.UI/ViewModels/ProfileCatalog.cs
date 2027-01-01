@@ -104,7 +104,13 @@ public sealed class ProfileCatalog(
             try
             {
                 owner.Profiles[index] = saved;
-                owner.SelectedProfile = saved;
+                // Only sync the ComboBox to the fresh record while it is still showing this profile; a newer
+                // selection the user has already made must not be pulled back by an older save landing after it.
+                if (_pendingTransition is null
+                    || string.Equals(_pendingTransition.Id, saved.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    owner.SelectedProfile = saved;
+                }
             }
             finally
             {
@@ -116,6 +122,39 @@ public sealed class ProfileCatalog(
         owner.RaiseActiveProfileChanged(saved);
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
         return saved;
+    }
+
+    /// <summary>
+    /// Queues a sidebar root mutation and its persistence together so a switch that starts between the two
+    /// cannot reload <see cref="ProfileFieldsViewModel"/> onto a different profile before the write lands and
+    /// silently drop the change. The mutation runs only if the profile captured at click time is still the
+    /// loaded one when the queued body reaches the head of the chain.
+    /// </summary>
+    public Task MutateRootsAndSaveAsync(string profileId, Func<(bool Changed, string? Message)> mutate)
+    {
+        var queued = QueueOperation(() => MutateRootsAndSaveCoreAsync(profileId, mutate));
+        PendingProfileSync = queued;
+        return queued;
+    }
+
+    private async Task MutateRootsAndSaveCoreAsync(string profileId, Func<(bool Changed, string? Message)> mutate)
+    {
+        if (_loadedProfile is null
+            || !string.Equals(_loadedProfile.Id, profileId, StringComparison.OrdinalIgnoreCase))
+        {
+            owner.Fields.StatusMessage = "The selected profile changed before the update could be saved.";
+            return;
+        }
+
+        var (changed, message) = mutate();
+        if (!changed) return;
+        if (message is not null) owner.Fields.StatusMessage = message;
+
+        var preservedMessage = owner.Fields.StatusMessage;
+        if (await SaveCurrentCoreAsync().ConfigureAwait(true) is not null)
+        {
+            owner.Fields.StatusMessage = preservedMessage;
+        }
     }
 
     /// <summary>Adopts a profile persisted by another workflow (for example an added exclusion).</summary>
@@ -335,6 +374,22 @@ public sealed class ProfileCatalog(
         if (!ReferenceEquals(latest, _loadedProfile))
         {
             LoadProfileFields(latest);
+        }
+
+        // A save that finished between the click and this point may have replaced the row the ComboBox was
+        // showing with a fresh record; re-point the selection at the resolved profile so the visible row and
+        // the loaded fields agree, inside the loading guard so no second transition is queued for the same target.
+        if (!ReferenceEquals(owner.SelectedProfile, latest))
+        {
+            _isLoading = true;
+            try
+            {
+                owner.SelectedProfile = latest;
+            }
+            finally
+            {
+                _isLoading = false;
+            }
         }
 
         owner.RaiseActiveProfileChanged(latest);

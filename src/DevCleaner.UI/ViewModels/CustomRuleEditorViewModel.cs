@@ -98,18 +98,24 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task SaveRuleAsync() => QueueOperation(SaveRuleCoreAsync);
-
-    private async Task SaveRuleCoreAsync()
+    private Task SaveRuleAsync()
     {
+        // The row and the draft are taken at request time: a save queued behind another write must persist what
+        // the user was looking at when they clicked, not whatever row the selection has since moved to and not
+        // whatever has since been typed into a different one.
         var selected = SelectedRule;
         if (selected is null)
         {
             StatusMessage = "Select or create a custom rule to save.";
-            return;
+            return Task.CompletedTask;
         }
 
         var draft = CurrentDraft();
+        return QueueOperation(() => SaveRuleCoreAsync(selected, draft));
+    }
+
+    private async Task SaveRuleCoreAsync(CustomRuleListItemViewModel selected, CustomRuleDraft draft)
+    {
         var rule = draft.Apply(selected.Rule.Id);
         var result = await _ruleAuthoring.SaveCustomRuleAsync(rule).ConfigureAwait(true);
         if (!result.Saved)

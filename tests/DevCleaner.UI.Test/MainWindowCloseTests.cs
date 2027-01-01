@@ -49,7 +49,8 @@ public sealed class MainWindowCloseTests
             window.Closed += (_, _) => closed = true;
 
             // A close that never lands must not hang the run: the watchdog ends the message loop and the assertion
-            // on closed reports the missed close.
+            // on closed reports the missed close. Start it after attaching the handler and before the window is
+            // shown so a stuck close is bounded from the moment the loop begins to run.
             var watchdog = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = ScenarioTimeout };
             watchdog.Tick += (_, _) =>
             {
@@ -57,6 +58,7 @@ public sealed class MainWindowCloseTests
                 watchdog.Stop();
                 app.Shutdown();
             };
+            watchdog.Start();
 
             window.Show();
             window.Close();

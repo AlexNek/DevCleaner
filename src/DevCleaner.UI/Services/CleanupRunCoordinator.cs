@@ -62,6 +62,14 @@ public sealed class CleanupRunCoordinator(
         try
         {
             var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
+            if (_context.IsClosing)
+            {
+                // The close began while this run's profile save was still in flight; opening the confirmation now
+                // would run a nested message frame against a window that is on its way out, so bail before the dialog.
+                progress.StatusText = "Cleanup not started; the window is closing.";
+                return;
+            }
+
             if (profile is null)
             {
                 progress.StatusText = "Select or create a profile before cleaning up.";
@@ -87,8 +95,8 @@ public sealed class CleanupRunCoordinator(
 
             if (_context.IsClosing)
             {
-                // The close began while this run was reserved (its profile save held at the store gate, say):
-                // starting the execution now would race the window's final flush instead of settling before it.
+                // The close began while this run's confirmation dialog was open: starting the execution now would
+                // race the window's final flush instead of settling before it.
                 progress.StatusText = "Cleanup not started; the window is closing.";
                 return;
             }
@@ -209,12 +217,17 @@ public sealed class CleanupRunCoordinator(
         }
     }
 
+    /// <summary>How long the close waits for a cleanup still awaiting its profile save before giving up on it.</summary>
+    public static readonly TimeSpan PendingCloseDeadline = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// Stops an active cleanup run after the current item without cancelling the remaining items: the
     /// processed items are saved to history and the session, the remaining marked findings stay ready for
     /// a later run, and the task completes when the run has wound down. A run still in its pending phase (the
     /// profile save ahead of the confirmation) is settled the same way, so the close never interrupts a run
-    /// before its history and session state are written.
+    /// before its history and session state are written — bounded by <see cref="PendingCloseDeadline"/> so a
+    /// save that never returns cannot wedge the window; the closing guard below stops the late completion
+    /// from starting the execution.
     /// </summary>
     public async Task StopForCloseAsync()
     {
@@ -225,9 +238,26 @@ public sealed class CleanupRunCoordinator(
             progress.MarkCleanupStopping();
         }
 
+        var active = _activeRun;
+        if (!active.IsCompleted && _context.IsCleanupPending && !_context.IsCleaning)
+        {
+            // Pending phase: bound the wait so a store that never returns does not keep the close from
+            // finishing its session flush. Once the run has been handed to the executing phase the pause
+            // gate above settles it, and we wait for the natural completion instead.
+            var finished = await Task.WhenAny(active, Task.Delay(PendingCloseDeadline)).ConfigureAwait(true);
+            if (finished != active)
+            {
+                // Observe any late fault so it does not surface as an unobserved task exception; the closing
+                // guard in RunCoreAsync keeps the late save from starting the execution.
+                _ = active.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                progress.StatusText = "Cleanup did not settle before close; abandoning the pending run.";
+                return;
+            }
+        }
+
         try
         {
-            await _activeRun.ConfigureAwait(true);
+            await active.ConfigureAwait(true);
         }
         catch
         {
