@@ -16,6 +16,16 @@ public sealed class JsonHistoryStore : IHistoryStore
     private const string IndexFileName = "index.json";
     private const int DefaultRetentionRuns = 200;
 
+    /// <summary>
+    /// Held across every operation that reads the index and writes it back (an append, a single-run
+    /// delete, a clear). The store is one singleton and the history workflows reach it on pool threads,
+    /// so two mutations could otherwise interleave their read and their write: the older index snapshot
+    /// then lands last and lists runs whose files the other mutation has already removed — rows that
+    /// cannot be opened or exported and that survive a restart (refactors/05 review pass 10).
+    /// Reads stay outside the gate: each one is a whole-file read of an atomically written target.
+    /// </summary>
+    private readonly object _indexGate = new();
+
     private readonly string _historyDirectory;
     private readonly ILogger _logger;
 
@@ -30,27 +40,30 @@ public sealed class JsonHistoryStore : IHistoryStore
     public void AppendRun(CleanupRunRecord run, int retentionRuns)
     {
         ArgumentNullException.ThrowIfNull(run);
-        try
+        lock (_indexGate)
         {
-            Directory.CreateDirectory(_historyDirectory);
-            WriteRunFile(run);
-            var index = LoadIndex().ToList();
-            index.RemoveAll(summary => string.Equals(summary.Id, run.Id, StringComparison.OrdinalIgnoreCase));
-            index.Insert(0, Summarize(run));
-            index = index.OrderByDescending(summary => summary.StartedUtc).ToList();
-            var retention = retentionRuns <= 0 ? DefaultRetentionRuns : retentionRuns;
-            while (index.Count > retention)
+            try
             {
-                var oldest = index[^1];
-                index.RemoveAt(index.Count - 1);
-                DeleteRunFile(oldest.Id);
-            }
+                Directory.CreateDirectory(_historyDirectory);
+                WriteRunFile(run);
+                var index = LoadIndex().ToList();
+                index.RemoveAll(summary => string.Equals(summary.Id, run.Id, StringComparison.OrdinalIgnoreCase));
+                index.Insert(0, Summarize(run));
+                index = index.OrderByDescending(summary => summary.StartedUtc).ToList();
+                var retention = retentionRuns <= 0 ? DefaultRetentionRuns : retentionRuns;
+                while (index.Count > retention)
+                {
+                    var oldest = index[^1];
+                    index.RemoveAt(index.Count - 1);
+                    DeleteRunFile(oldest.Id);
+                }
 
-            JsonFileHelper.TryWrite(IndexPath, index, _logger);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(ex, "Could not append cleanup run {RunId} to history", run.Id);
+                JsonFileHelper.TryWrite(IndexPath, index, _logger);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not append cleanup run {RunId} to history", run.Id);
+            }
         }
     }
 
@@ -135,31 +148,37 @@ public sealed class JsonHistoryStore : IHistoryStore
 
     public void DeleteRun(string runId)
     {
-        var index = LoadIndex().Where(summary => !string.Equals(summary.Id, runId, StringComparison.OrdinalIgnoreCase)).ToList();
-        DeleteRunFile(runId);
-        JsonFileHelper.TryWrite(IndexPath, index, _logger);
+        lock (_indexGate)
+        {
+            var index = LoadIndex().Where(summary => !string.Equals(summary.Id, runId, StringComparison.OrdinalIgnoreCase)).ToList();
+            DeleteRunFile(runId);
+            JsonFileHelper.TryWrite(IndexPath, index, _logger);
+        }
     }
 
     public void Clear()
     {
-        try
+        lock (_indexGate)
         {
-            if (Directory.Exists(_historyDirectory))
+            try
             {
-                foreach (var file in Directory.EnumerateFiles(_historyDirectory, "*.jsonl"))
+                if (Directory.Exists(_historyDirectory))
                 {
-                    File.Delete(file);
+                    foreach (var file in Directory.EnumerateFiles(_historyDirectory, "*.jsonl"))
+                    {
+                        File.Delete(file);
+                    }
+                }
+
+                if (File.Exists(IndexPath))
+                {
+                    File.Delete(IndexPath);
                 }
             }
-
-            if (File.Exists(IndexPath))
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                File.Delete(IndexPath);
+                _logger.LogWarning(ex, "Could not clear history directory {Directory}", _historyDirectory);
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(ex, "Could not clear history directory {Directory}", _historyDirectory);
         }
     }
 

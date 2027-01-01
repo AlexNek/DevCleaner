@@ -7,7 +7,7 @@ using Wpf.Ui.Controls;
 namespace DevCleaner.UI.ViewModels;
 
 /// <summary>
-/// Thin main-window orchestrator: it holds the bound child view models, the four observable busy flags and
+/// Thin main-window orchestrator: it holds the bound child view models, the five observable busy flags and
 /// the computed cleanup label, and delegates every workflow to a coordinator in <c>Services\</c> — scan to
 /// <see cref="ScanRunCoordinator"/>, cleanup to <see cref="CleanupRunCoordinator"/>, session and settings to
 /// <see cref="SessionRestoreCoordinator"/>, profile/findings sync to <see cref="ProfileSyncCoordinator"/> and
@@ -92,11 +92,16 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     private bool _isCleaning;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBusy))]
+    [NotifyPropertyChangedFor(nameof(IsIdle))]
+    private bool _isCleanupPending;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PauseCleanupText))]
     [NotifyPropertyChangedFor(nameof(PauseCleanupIcon))]
     private bool _isCleanupPaused;
 
-    public bool IsBusy => IsScanning || IsCleaning;
+    public bool IsBusy => IsScanning || IsCleaning || IsCleanupPending;
 
     public bool IsIdle => !IsBusy;
 
@@ -160,7 +165,9 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     [RelayCommand]
     private void OpenDocumentation() => _shellService.OpenUrl(AppInfo.DocumentationUrl);
 
-    private bool CanCancelOperation() => IsBusy;
+    // Cancellation needs a run that can be cancelled, so it stays tied to the executing flags and not to the
+    // pending reservation, which has no cancellation token, pause gate or completion source yet.
+    private bool CanCancelOperation() => IsScanning || IsCleaning;
 
     private bool CanToggleCleanupPause() => IsCleaning;
 

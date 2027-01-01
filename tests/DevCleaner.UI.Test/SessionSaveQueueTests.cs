@@ -112,6 +112,26 @@ public sealed class SessionSaveQueueTests : IDisposable
     }
 
     [Fact]
+    public void Dispose_writes_the_leftover_after_the_in_flight_write_of_the_same_profile_instead_of_beside_it()
+    {
+        _store.BlockWrites = true;
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(1)));
+        _store.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(2)));
+        // Only the write already in flight stays held. A write the exit flush starts now commits at once, which is
+        // what made the old ordering observable: the leftover landed while the older snapshot was still being written.
+        _store.BlockWrites = false;
+
+        var disposed = Task.Run(_queue.Dispose);
+        var releaser = Task.Delay(TimeSpan.FromMilliseconds(150)).ContinueWith(_ => _store.Release());
+
+        disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        releaser.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        _store.MaxConcurrentWrites.Should().Be(1);
+        _store.SavedElapsed.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
     public void Schedule_after_dispose_is_a_logged_no_op()
     {
         _queue.Dispose();
@@ -167,8 +187,22 @@ public sealed class SessionSaveQueueTests : IDisposable
         private readonly List<TimeSpan> _elapsed = [];
         private readonly ManualResetEventSlim _entered = new(false);
         private readonly ManualResetEventSlim _release = new(false);
+        private int _active;
+        private int _maxConcurrentWrites;
 
         public ManualResetEventSlim Entered => _entered;
+
+        /// <summary>The largest number of writes seen inside <see cref="Save"/> at the same moment.</summary>
+        public int MaxConcurrentWrites
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _maxConcurrentWrites;
+                }
+            }
+        }
 
         public List<string> DeletedProfileIds { get; } = [];
 
@@ -206,23 +240,38 @@ public sealed class SessionSaveQueueTests : IDisposable
             lock (_gate)
             {
                 StartedWrites++;
+                _active++;
+                if (_active > _maxConcurrentWrites)
+                {
+                    _maxConcurrentWrites = _active;
+                }
             }
 
-            if (BlockWrites)
+            try
             {
-                _entered.Set();
-                _release.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-            }
+                if (BlockWrites)
+                {
+                    _entered.Set();
+                    _release.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                }
 
-            if (FailWrites)
-            {
-                throw new IOException("test session store write failure");
-            }
+                if (FailWrites)
+                {
+                    throw new IOException("test session store write failure");
+                }
 
-            lock (_gate)
+                lock (_gate)
+                {
+                    _sessions[session.ProfileId] = session;
+                    _elapsed.Add(session.Elapsed);
+                }
+            }
+            finally
             {
-                _sessions[session.ProfileId] = session;
-                _elapsed.Add(session.Elapsed);
+                lock (_gate)
+                {
+                    _active--;
+                }
             }
         }
 

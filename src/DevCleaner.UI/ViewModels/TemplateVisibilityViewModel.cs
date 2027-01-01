@@ -63,8 +63,9 @@ public sealed partial class TemplateVisibilityViewModel : ObservableObject
             .Where(item => !item.IsVisible)
             .Select(item => item.TemplateId)
             .ToList();
-        var latest = await _settingsHandler.LoadAsync().ConfigureAwait(true);
-        await _settingsHandler.SaveAsync(latest with { HiddenBuiltInTemplateIds = hidden }).ConfigureAwait(true);
+        // The same update gate the General tab's save takes, so the two tabs cannot each read the record before
+        // the other has written and then persist over it (losing, say, the retention the General tab just saved).
+        await _settingsHandler.UpdateAsync(latest => latest with { HiddenBuiltInTemplateIds = hidden }).ConfigureAwait(true);
         StatusMessage = hidden.Count == 0
             ? "All built-in templates are visible."
             : $"Saved visible templates; {hidden.Count} built-in template(s) hidden.";

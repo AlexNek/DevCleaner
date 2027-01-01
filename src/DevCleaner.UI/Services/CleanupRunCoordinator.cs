@@ -41,9 +41,16 @@ public sealed class CleanupRunCoordinator(
     public async Task RunAsync()
     {
         if (_context.IsBusy) return;
+
+        // Reserve the run before the first off-thread step, the way ScanRunCoordinator reserves its own. IsBusy is
+        // the only mutual exclusion between the two runs, SaveCurrentAsync yields, and the confirmation below runs
+        // a nested message frame, so leaving the guard free across them let a scan clear the findings, delete the
+        // session file and then have this cleanup write its own older snapshot back over the scan's result.
+        _context.IsCleanupPending = true;
         var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
         if (profile is null)
         {
+            ReleaseReservation();
             progress.StatusText = "Select or create a profile before cleaning up.";
             return;
         }
@@ -52,6 +59,7 @@ public sealed class CleanupRunCoordinator(
         var confirmation = cleanupHandler.BuildConfirmation(profile, session.Settings, targets);
         if (!confirmation.HasActions)
         {
+            ReleaseReservation();
             progress.StatusText = "Nothing is marked for cleanup. Mark findings as Move to Archive, Recycle Bin or Delete permanently first.";
             return;
         }
@@ -61,6 +69,7 @@ public sealed class CleanupRunCoordinator(
             : dialogs.ConfirmCleanup(confirmation);
         if (!decision.Confirmed)
         {
+            ReleaseReservation();
             progress.StatusText = "Cleanup cancelled before any change was made.";
             return;
         }
@@ -74,9 +83,13 @@ public sealed class CleanupRunCoordinator(
         }, confirmation).ConfigureAwait(true);
     }
 
+    /// <summary>Releases the guard taken ahead of the profile save when the run turns out not to execute.</summary>
+    private void ReleaseReservation() => _context.IsCleanupPending = false;
+
     private async Task ExecuteAsync(CleanupRequest request, CleanupConfirmation confirmation)
     {
         _context.IsCleaning = true;
+        _context.IsCleanupPending = false;
         _context.IsCleanupPaused = false;
         progress.BeginCleanup(confirmation.ArchiveCount + confirmation.RecycleCount + confirmation.PermanentDeleteCount);
         _cleanupCancellation = new CancellationTokenSource();

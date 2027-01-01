@@ -10,7 +10,9 @@ namespace DevCleaner.UI.Services;
 /// </summary>
 public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger) : ISessionSaveQueue
 {
-    /// <summary>How long <see cref="Dispose"/> waits for a write that is already in flight before giving up on it.</summary>
+    /// <summary>
+    /// How long <see cref="Dispose"/> waits for the writes already queued or in flight before it writes the rest inline.
+    /// </summary>
     internal static readonly TimeSpan ExitFlushTimeout = TimeSpan.FromSeconds(2);
 
     private readonly object _gate = new();
@@ -62,10 +64,20 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
     /// <inheritdoc />
     public void Dispose()
     {
-        List<KeyValuePair<string, SessionSnapshot>> leftover;
+        // Disposed first, so nothing new can be scheduled and the consumer's remaining work is a finite list it drains
+        // in submission order. The consumer is then waited out *before* the leftover is written: it may still be
+        // writing an older snapshot of the same profile, and two writers of one target both stage and move that same
+        // path, so a leftover that lands first is overwritten by the older snapshot the consumer is still writing.
         lock (_gate)
         {
             _disposed = true;
+        }
+
+        _drained.Wait(ExitFlushTimeout);
+
+        List<KeyValuePair<string, SessionSnapshot>> leftover;
+        lock (_gate)
+        {
             leftover = _pending.ToList();
             _pending.Clear();
         }
@@ -74,8 +86,6 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
         {
             WriteInline(profileId, snapshot);
         }
-
-        _drained.Wait(ExitFlushTimeout);
     }
 
     /// <summary>Waits until no write is running; a consumer only stays alive while something is pending.</summary>

@@ -95,6 +95,66 @@ public sealed class CachingSettingsStoreTests
         File.Exists(Path.Combine(first, "p2.json")).Should().BeFalse();
     }
 
+    [Fact]
+    public void A_failed_settings_write_leaves_the_cache_serving_the_record_on_disk()
+    {
+        using var temp = new TempDirectory();
+        var settingsPath = temp.Combine("settings.json");
+        var store = new CachingSettingsStore(new JsonSettingsStore(settingsPath, NullLogger.Instance));
+        store.Save(new UserSettings { AgeThresholdDays = 30, DiscoverySessionDirectory = temp.Combine("sessions-a") });
+
+        // A drive that will not take the write, without needing one: the file is held open exclusively, so the staged
+        // move fails, JsonFileHelper.TryWrite returns false and the settings store is the only one who learns it.
+        using (new FileStream(settingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            store.Save(new UserSettings { AgeThresholdDays = 90, DiscoverySessionDirectory = temp.Combine("sessions-b") });
+        }
+
+        // The file kept the previous record, so a fresh process loads that one.
+        new JsonSettingsStore(settingsPath, NullLogger.Instance).Load().AgeThresholdDays.Should().Be(30);
+        Directory.EnumerateFiles(temp.Path, "*.tmp").Should().BeEmpty();
+
+        // And the cache must not claim more than the file does: this is what the session and index stores read.
+        store.Load().AgeThresholdDays.Should().Be(30, "a settings write that never reached the file must not be published as stored");
+        store.Load().DiscoverySessionDirectory.Should().Be(temp.Combine("sessions-a"));
+    }
+
+    [Fact]
+    public void A_settings_directory_that_never_reached_the_file_does_not_move_the_session_store()
+    {
+        using var temp = new TempDirectory();
+        var settingsPath = temp.Combine("settings.json");
+        var first = temp.Combine("sessions-a");
+        var second = temp.Combine("sessions-b");
+        var settingsStore = new CachingSettingsStore(new JsonSettingsStore(settingsPath, NullLogger.Instance));
+        // The shipped wiring (App.xaml.cs:157/309-314): the store resolves its directory from the settings record on
+        // every call, falling back to the default folder when the setting is empty.
+        var sessions = new JsonScanSessionStore(
+            () => string.IsNullOrWhiteSpace(settingsStore.Load().DiscoverySessionDirectory)
+                ? first
+                : settingsStore.Load().DiscoverySessionDirectory!,
+            NullLogger.Instance);
+        settingsStore.Save(new UserSettings());
+        sessions.Save(new ScanSession { ProfileId = "p1" });
+
+        using (new FileStream(settingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            settingsStore.Save(new UserSettings { DiscoverySessionDirectory = second });
+        }
+
+        sessions.Save(new ScanSession { ProfileId = "p2" });
+
+        File.Exists(Path.Combine(first, "p1.json")).Should().BeTrue();
+        File.Exists(Path.Combine(first, "p2.json")).Should().BeTrue(
+            "a refused settings write must not reroute later saves to a directory the settings file never named");
+        File.Exists(Path.Combine(second, "p2.json")).Should().BeFalse();
+
+        // The restart the report names: a fresh cache over the same file resolves the directory the writes went to.
+        var restarted = new CachingSettingsStore(new JsonSettingsStore(settingsPath, NullLogger.Instance));
+        var reloaded = restarted.Load().DiscoverySessionDirectory;
+        (string.IsNullOrWhiteSpace(reloaded) ? first : reloaded).Should().Be(first);
+    }
+
     private sealed class CountingSettingsStore : ISettingsStore
     {
         private int _loadCalls;

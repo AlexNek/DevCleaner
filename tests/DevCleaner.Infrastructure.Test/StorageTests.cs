@@ -116,6 +116,28 @@ public sealed class JsonSettingsStoreTests
 
         act.Should().Throw<ArgumentNullException>();
     }
+
+    [Fact]
+    public void TrySave_reports_a_write_that_cannot_reach_the_file_and_keeps_the_previous_record()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.Combine("settings.json");
+        var store = new JsonSettingsStore(path, NullLogger.Instance);
+        store.TrySave(new UserSettings { AgeThresholdDays = 30 }).Should().BeTrue();
+
+        // The full drive of the reported case, without needing one: the staged move cannot replace the file.
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            store.TrySave(new UserSettings { AgeThresholdDays = 90 })
+                .Should().BeFalse("a write the file rejected must be reported, not only logged");
+        }
+
+        store.Load().AgeThresholdDays.Should().Be(30);
+        File.ReadAllText(path).Should().Contain("\"ageThresholdDays\": 30");
+        Directory.EnumerateFiles(temp.Path, "*.tmp").Should().BeEmpty();
+        Action act = () => store.TrySave(null!);
+        act.Should().Throw<ArgumentNullException>();
+    }
 }
 
 public sealed class JsonProfileStoreTests

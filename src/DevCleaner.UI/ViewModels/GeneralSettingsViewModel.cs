@@ -96,15 +96,16 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             return;
         }
 
-        var latest = await _settingsHandler.LoadAsync().ConfigureAwait(true);
-        _loadedSettings = latest with
+        // One read-modify-write under the handler's update gate: the template-visibility tab writes the same
+        // record, and reading it ourselves here would let the two saves each start from the pre-save record and
+        // drop the other tab's fields.
+        _loadedSettings = await _settingsHandler.UpdateAsync(latest => latest with
         {
             AgeThresholdDays = age,
             DefaultArchiveDirectory = archive,
             HistoryRetentionRuns = retention,
             DiscoverySessionDirectory = sessions,
-        };
-        await _settingsHandler.SaveAsync(_loadedSettings).ConfigureAwait(true);
+        }).ConfigureAwait(true);
         StatusMessage = "Settings saved.";
     }
 }

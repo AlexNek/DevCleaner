@@ -1,6 +1,8 @@
 using System.IO;
+using System.Threading;
 using DevCleaner.Domain;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -186,6 +188,73 @@ public sealed class JsonHistoryStoreTests
     }
 
     [Fact]
+    public void Two_overlapping_deletes_never_leave_an_index_entry_without_its_run_file()
+    {
+        using var temp = new TempDirectory();
+        var directory = temp.Combine("history");
+        var gate = new GatedWarningLogger("Could not delete history run file for");
+        var store = new JsonHistoryStore(directory, gate);
+        store.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        store.AppendRun(Run("run-2", new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        var lockedPath = Path.Combine(directory, "run-1.jsonl");
+
+        // Holding run-1's file open makes its deletion fail, so the first delete stops on that failure log —
+        // after it has read the index and before it writes the filtered one back.
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var held = Task.Run(() => store.DeleteRun("run-1"));
+            gate.WaitForHold(TimeSpan.FromSeconds(10)).Should().BeTrue("because the first delete must reach its failed file removal");
+
+            var second = Task.Run(() => store.DeleteRun("run-2"));
+            second.Wait(TimeSpan.FromMilliseconds(250)).Should().BeFalse("because a second index write must not overlap the one in flight");
+
+            gate.Release();
+            held.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            second.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
+        // Whichever order the two writes took, the persisted index may not name a run whose file is gone: such a
+        // row cannot be opened or exported and survives a restart.
+        foreach (var summary in store.LoadIndex())
+        {
+            File.Exists(Path.Combine(directory, summary.Id + ".jsonl"))
+                .Should().BeTrue($"because the index still lists '{summary.Id}' after its run file was removed");
+        }
+    }
+
+    [Fact]
+    public void Clear_history_waits_for_an_in_flight_delete_instead_of_racing_its_index_write()
+    {
+        using var temp = new TempDirectory();
+        var directory = temp.Combine("history");
+        var gate = new GatedWarningLogger("Could not delete history run file for");
+        var store = new JsonHistoryStore(directory, gate);
+        store.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        store.AppendRun(Run("run-2", new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        var lockedPath = Path.Combine(directory, "run-1.jsonl");
+
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var held = Task.Run(() => store.DeleteRun("run-1"));
+            gate.WaitForHold(TimeSpan.FromSeconds(10)).Should().BeTrue("because the reported sequence starts with a delete already in flight");
+
+            var clear = Task.Run(store.Clear);
+            clear.Wait(TimeSpan.FromMilliseconds(250)).Should().BeFalse("because the confirmed clear must not remove files beside that delete");
+
+            gate.Release();
+            held.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            clear.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
+        // The clear that had to wait is still the later writer. It stops on the file this test holds open, so it
+        // leaves the delete's own list standing; once the handle is gone the confirmed clear finishes and nothing
+        // the earlier mutation wrote survives it.
+        store.Clear();
+        store.LoadIndex().Should().BeEmpty("because the clear that ran last is the user's confirmed decision");
+        Directory.EnumerateFiles(directory, "*.jsonl").Should().BeEmpty();
+    }
+
+    [Fact]
     public void LoadRun_skips_malformed_and_blank_entry_lines()
     {
         using var temp = new TempDirectory();
@@ -302,5 +371,46 @@ public sealed class JsonHistoryStoreTests
             SizeBytes = sizeBytes,
             FileCount = 1,
         };
+    }
+
+    /// <summary>
+    /// Logger fake that holds the reporting thread inside the store once it logs the warning a test aims at, so
+    /// another mutation can be driven into the middle of that operation's read-modify-write of the index.
+    /// </summary>
+    private sealed class GatedWarningLogger : ILogger
+    {
+        private readonly string _captured;
+        private readonly ManualResetEventSlim _entered = new(false);
+        private readonly ManualResetEventSlim _release = new(false);
+
+        public GatedWarningLogger(string captured)
+        {
+            _captured = captured;
+        }
+
+        public bool WaitForHold(TimeSpan timeout) => _entered.Wait(timeout);
+
+        public void Release() => _release.Set();
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (!formatter(state, exception).Contains(_captured, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _entered.Set();
+            _release.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
     }
 }

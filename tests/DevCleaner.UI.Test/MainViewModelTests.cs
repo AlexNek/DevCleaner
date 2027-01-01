@@ -414,6 +414,42 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Cleanup_holds_the_busy_guard_while_the_profile_save_runs_so_a_scan_cannot_start_alongside_it()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        harness.Dialogs.CleanupResult = new CleanupConfirmationResult(true, false);
+        var savesBeforeCleanup = harness.Profiles.SaveCalls;
+
+        gate!.Armed = true;
+        var cleanupTask = main.CleanupCommand.ExecuteAsync(null);
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // The Scan button is bound to IsIdle and neither run carries a CanExecute gate, so the cleanup must already
+        // hold the guard while it is still saving the profile and while the confirmation is open. Otherwise the scan
+        // clears these findings and deletes the session file, and the confirmed cleanup then writes the older
+        // snapshot it captured back over the scan's result.
+        main.IsBusy.Should().BeTrue();
+        main.IsIdle.Should().BeFalse();
+
+        await main.ScanCommand.ExecuteAsync(null);
+
+        gate.Release.Set();
+        await cleanupTask;
+
+        main.IsScanning.Should().BeFalse();
+        harness.Profiles.SaveCalls.Should().Be(savesBeforeCleanup + 1);
+        main.Findings.GetFindings().Should().ContainSingle().Which.Status.Should().Be(FindingStatus.Recycled);
+        main.Progress.StatusText.Should().StartWith("Cleanup complete: 1 recycled");
+        main.IsCleaning.Should().BeFalse();
+        main.IsBusy.Should().BeFalse();
+        main.IsIdle.Should().BeTrue();
+    }
+
+    [Fact]
     public void Pause_command_is_disabled_when_idle_and_uses_pause_label()
     {
         var harness = new MainHarness();
@@ -923,6 +959,66 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task Switching_profiles_while_a_session_loads_never_writes_the_previous_profiles_findings_into_it()
+    {
+        GatedSessionLoadStore? gate = null;
+        var harness = new MainHarness(configure: h =>
+        {
+            h.Profiles.SaveProfile(new Profile
+            {
+                Id = "p2",
+                Name = "Personal",
+                Roots = [new RootConfiguration { Path = @"C:\test\personal", EnabledTemplateIds = ["dotnet"] }],
+            });
+            h.Sessions.Save(new ScanSession
+            {
+                ProfileId = "p2",
+                SavedUtc = h.Clock.UtcNow,
+                Elapsed = TimeSpan.FromSeconds(7),
+                Findings = [PersonalFinding()],
+            });
+            h.WrapSessionStore = store => gate = new GatedSessionLoadStore(store);
+        });
+        var main = harness.Main;
+        await main.ScanCommand.ExecuteAsync(null);
+
+        gate!.Armed = true;
+        main.ProfileEditor.SelectedProfile = main.ProfileEditor.Profiles.Single(profile => profile.Id == "p2");
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        main.ProfileEditor.SelectedProfile!.Id.Should().Be("p2");
+        main.Findings.VisibleFindings.Should().ContainSingle().Which.Path.Should().Be(@"C:\test\root\app\bin");
+
+        main.Findings.VisibleFindings[0].Decision = CleanupDecision.Recycle;
+        await harness.FlushAsync();
+
+        harness.Sessions.Load("p2")!.Findings.Should().ContainSingle().Which.Path.Should().Be(@"C:\test\personal\bin");
+
+        gate.Release.Set();
+        await main.PendingProfileSync;
+
+        main.Findings.VisibleFindings.Should().ContainSingle().Which.Path.Should().Be(@"C:\test\personal\bin");
+        harness.Sessions.Load("p2")!.Findings.Should().ContainSingle().Which.Path.Should().Be(@"C:\test\personal\bin");
+    }
+
+    private static Finding PersonalFinding() => new()
+    {
+        Path = @"C:\test\personal\bin",
+        RootPath = @"C:\test\personal",
+        ProjectPath = @"C:\test\personal\app",
+        TemplateId = "dotnet",
+        TemplateName = ".NET / C#",
+        IsConfirmed = true,
+        MarkerMatched = "*.csproj",
+        SizeBytes = 200,
+        FileCount = 2,
+        LastWriteUtc = DateTime.UtcNow.AddDays(-60),
+        IsFullyAnalyzed = true,
+        SuggestedDecision = CleanupDecision.Recycle,
+        Decision = CleanupDecision.Keep,
+        Status = FindingStatus.Discovered,
+    };
+
+    [Fact]
     public void Restore_shows_the_scan_duration_saved_with_the_session()
     {
         var savedUtc = new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
@@ -1148,7 +1244,7 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
-    public void Construction_with_existing_history_loads_selected_run_entries()
+    public async Task Construction_with_existing_history_loads_selected_run_entries()
     {
         var started = new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc);
         var harness = new MainHarness(configure: h => h.HistoryStore.AppendRun(
@@ -1176,6 +1272,9 @@ public sealed class MainViewModelTests
             50));
 
         var main = harness.Main;
+
+        // Startup selects the run synchronously but loads its entries off the calling thread, so settle it here.
+        await main.History.PendingSelectionLoad;
 
         var run = main.History.Runs.Should().ContainSingle().Subject;
         run.Run.Id.Should().Be("run-existing");
@@ -1310,7 +1409,7 @@ public sealed class MainViewModelTests
             var historyHandler = new HistoryHandler(HistoryStore, Exporter);
             var decideHandler = new DecideHandler(Profiles);
             var investigateHandler = new InvestigateHandler(FileSystem, Shell, Rules);
-            var sessionHandler = new ScanSessionHandler(Sessions, Clock);
+            var sessionHandler = new ScanSessionHandler(WrapSessionStore?.Invoke(Sessions) ?? Sessions, Clock);
             var saveQueue = new SessionSaveQueue(sessionHandler, NullLogger.Instance);
             SaveQueue = saveQueue;
             var main = App.CreateMainViewModel(
@@ -1344,6 +1443,12 @@ public sealed class MainViewModelTests
         /// off-thread and observe what the run guards do while that save is in flight.
         /// </summary>
         public Func<IProfileStore, IProfileStore>? WrapProfileStore { get; set; }
+
+        /// <summary>
+        /// Wraps the session store the view model restores through; a test uses it to hold a session read in
+        /// flight and observe what a profile switch does while that read has not been applied yet.
+        /// </summary>
+        public Func<IScanSessionStore, IScanSessionStore>? WrapSessionStore { get; set; }
 
         /// <summary>Waits until every scheduled session write of the current queue has reached the store.</summary>
         public Task FlushAsync() => SaveQueue.FlushAsync();
@@ -1428,8 +1533,46 @@ public sealed class MainViewModelTests
     }
 
     /// <summary>
-    /// Holds the first armed profile save off-thread so a test can observe the run guards while a scan is between
-    /// its busy-flag reservation and the scan itself (refactors/05: the scan's guard must already be held there).
+    /// Holds the first armed session read short of the store so a test can observe the profile-switch window between
+    /// the picker moving and the loaded session being applied (refactors/05: a decision raised in that window belongs
+    /// to the findings on screen, not to the profile whose read is still in flight).
+    /// </summary>
+    private sealed class GatedSessionLoadStore : IScanSessionStore
+    {
+        private readonly IScanSessionStore _inner;
+        private int _held;
+
+        public GatedSessionLoadStore(IScanSessionStore inner)
+        {
+            _inner = inner;
+        }
+
+        public bool Armed { get; set; }
+
+        public ManualResetEventSlim Entered { get; } = new(false);
+
+        public ManualResetEventSlim Release { get; } = new(false);
+
+        public ScanSession? Load(string profileId)
+        {
+            if (Armed && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                Entered.Set();
+                Release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return _inner.Load(profileId);
+        }
+
+        public void Save(ScanSession session) => _inner.Save(session);
+
+        public void Delete(string profileId) => _inner.Delete(profileId);
+    }
+
+    /// <summary>
+    /// Holds the first armed profile save off-thread so a test can observe the run guards while a run is between
+    /// its busy-flag reservation and the run itself (refactors/05: the scan's and the cleanup's guard must each
+    /// already be held there).
     /// </summary>
     private sealed class GatedProfileStore : IProfileStore
     {

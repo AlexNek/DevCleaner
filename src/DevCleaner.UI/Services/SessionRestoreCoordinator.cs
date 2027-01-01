@@ -108,11 +108,14 @@ public sealed class SessionRestoreCoordinator(
         _sessionRestored = false;
         _sessionElapsed = TimeSpan.Zero;
         if (profile is null) return false;
-        _sessionProfileId = profile.Id;
         var generation = _sessionGeneration;
         var restored = await sessionHandler.LoadAsync(profile.Id).ConfigureAwait(true);
         if (generation != _sessionGeneration) return false;
 
+        // The session owner advances only together with the findings it names. The picker has already moved
+        // SelectedProfile, so naming this profile while its load is still in flight would let a decision made on a
+        // still-visible finding of the previous profile pass Save()'s guard and queue that finding under this id.
+        _sessionProfileId = profile.Id;
         return ApplyRestoredSession(restored);
     }
 
@@ -179,11 +182,12 @@ public sealed class SessionRestoreCoordinator(
 
         _sessionRestored = false;
         _sessionElapsed = TimeSpan.Zero;
-        _sessionProfileId = profile.Id;
         var generation = _sessionGeneration;
         var restored = await sessionHandler.LoadAsync(profile.Id).ConfigureAwait(true);
         if (generation != _sessionGeneration) return;
 
+        // Advances with the findings it names, for the same reason as RestoreSessionAsync.
+        _sessionProfileId = profile.Id;
         ApplyRestoredSession(restored);
     }
 
@@ -196,8 +200,9 @@ public sealed class SessionRestoreCoordinator(
     /// <summary>Persists the charts/table view choice off the calling thread when it differs from the stored setting.</summary>
     public async Task PersistShowFindingsChartsAsync(bool show)
     {
-        _settings = _settings with { ShowFindingsCharts = show };
-        await settingsHandler.SaveAsync(_settings).ConfigureAwait(true);
+        // Updated against the stored record rather than this coordinator's own copy, so a settings save that
+        // landed after the copy was taken is not written back out.
+        _settings = await settingsHandler.UpdateAsync(latest => latest with { ShowFindingsCharts = show }).ConfigureAwait(true);
     }
 
     /// <summary>Persists a changed active profile off the calling thread and bumps the session generation; false when nothing changed.</summary>
@@ -208,8 +213,7 @@ public sealed class SessionRestoreCoordinator(
             return false;
         }
 
-        _settings = _settings with { ActiveProfileId = profile.Id };
-        await settingsHandler.SaveAsync(_settings).ConfigureAwait(true);
+        _settings = await settingsHandler.UpdateAsync(latest => latest with { ActiveProfileId = profile.Id }).ConfigureAwait(true);
         _sessionGeneration++;
         return true;
     }
