@@ -31,11 +31,24 @@ public sealed class SessionRestoreCoordinator(
     private CleanupRunCoordinator _cleanup = null!;
     private IMainRunContext _context = null!;
 
+    // The value the user last asked for, independently of what the settings file has taken. A save can be pending,
+    // or a write can be refused and leave the persisted record where it was; comparing the UI's next change against
+    // the persisted field would then read as "nothing to do" and drop the newer selection or let a stale restore
+    // overwrite the current profile. These fields carry the intent the writers actually honour.
+    private bool _latestRequestedShowFindingsCharts;
+    private string? _latestRequestedActiveProfileId;
+
     public UserSettings Settings => _settings;
 
     public int AgeThresholdDays => _settings.AgeThresholdDays;
 
     public bool ShowFindingsCharts => _settings.ShowFindingsCharts;
+
+    /// <summary>The chart visibility the user last asked for, regardless of whether that save has landed yet.</summary>
+    public bool LatestRequestedShowFindingsCharts => _latestRequestedShowFindingsCharts;
+
+    /// <summary>The active profile the user last asked for, regardless of whether that save has landed yet.</summary>
+    public string? LatestRequestedActiveProfileId => _latestRequestedActiveProfileId;
 
     /// <summary>Binds the cleanup coordinator (for the paused-for-later hand-off) and the view-model context.</summary>
     public void Attach(CleanupRunCoordinator cleanup, IMainRunContext context)
@@ -49,7 +62,12 @@ public sealed class SessionRestoreCoordinator(
     {
         await settingsViewModel.LoadAsync(_settings).ConfigureAwait(true);
         dialogs.ShowSettings(settingsViewModel);
+        // The dialog lets a tab's write keep running after it closes, and the read below would otherwise be the
+        // record as it looked before that write: the user's change would vanish from the app until the next start.
+        await settingsViewModel.PendingPersistence.ConfigureAwait(true);
         _settings = await settingsHandler.LoadAsync().ConfigureAwait(true);
+        _latestRequestedShowFindingsCharts = _settings.ShowFindingsCharts;
+        _latestRequestedActiveProfileId = _settings.ActiveProfileId;
         await profileEditor.RefreshRulesAsync().ConfigureAwait(true);
         findings.RefreshStale();
         Save();
@@ -156,6 +174,8 @@ public sealed class SessionRestoreCoordinator(
     public void ApplyStartupSnapshot(StartupSnapshot snapshot)
     {
         _settings = snapshot.Settings;
+        _latestRequestedShowFindingsCharts = snapshot.Settings.ShowFindingsCharts;
+        _latestRequestedActiveProfileId = snapshot.Settings.ActiveProfileId;
         findings.ShowCharts = snapshot.Settings.ShowFindingsCharts;
         _suppressSessionRestore = true;
         try
@@ -200,20 +220,35 @@ public sealed class SessionRestoreCoordinator(
     /// <summary>Persists the charts/table view choice off the calling thread when it differs from the stored setting.</summary>
     public async Task PersistShowFindingsChartsAsync(bool show)
     {
+        // Record the intent before the await: the caller may flip the choice again while this save is still in
+        // flight, and the ProfileSync check must see the newer request rather than the record still on disk.
+        _latestRequestedShowFindingsCharts = show;
         // Updated against the stored record rather than this coordinator's own copy, so a settings save that
         // landed after the copy was taken is not written back out.
         _settings = await settingsHandler.UpdateAsync(latest => latest with { ShowFindingsCharts = show }).ConfigureAwait(true);
+        // A refused write leaves the store on its previous record; rewind the marker so a later change back to
+        // that value is not mistaken for a no-op against a value the file never accepted.
+        if (_settings.ShowFindingsCharts != show) _latestRequestedShowFindingsCharts = _settings.ShowFindingsCharts;
     }
 
     /// <summary>Persists a changed active profile off the calling thread and bumps the session generation; false when nothing changed.</summary>
     public async Task<bool> SwitchActiveProfileAsync(Profile? profile)
     {
-        if (profile is null || string.Equals(_settings.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
+        // Compared against the latest request rather than the persisted record: the user picking profile B and
+        // then back to profile A while B's save still runs must still be treated as a change (so the pending
+        // restore of B is superseded) rather than dropped as "already active".
+        if (profile is null || string.Equals(_latestRequestedActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
+        _latestRequestedActiveProfileId = profile.Id;
         _settings = await settingsHandler.UpdateAsync(latest => latest with { ActiveProfileId = profile.Id }).ConfigureAwait(true);
+        // Rewind if the write never landed so a re-selection of the abandoned profile is not skipped.
+        if (!string.Equals(_settings.ActiveProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _latestRequestedActiveProfileId = _settings.ActiveProfileId;
+        }
         _sessionGeneration++;
         return true;
     }

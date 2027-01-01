@@ -130,7 +130,8 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
             return;
         }
 
-        var template = CurrentDraft().ApplyTo(selected.Template);
+        var draft = CurrentDraft();
+        var template = draft.ApplyTo(selected.Template);
         var result = await _ruleAuthoring.SaveTemplateAsync(template).ConfigureAwait(true);
         if (!result.Saved)
         {
@@ -138,7 +139,14 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
             return;
         }
 
-        ReplaceAndSelect(new TemplateListItemViewModel(template));
+        // The write ran without the UI waiting on it, so the editor may have moved on: the user can be on another
+        // row, or have typed further into this one. The row still has to take the record that reached the store, but
+        // the selection may not be stolen and the fields may not be reloaded over a newer draft.
+        var stillSelected = ReferenceEquals(SelectedTemplate, selected);
+        ReplaceAndSelect(
+            new TemplateListItemViewModel(template),
+            keepSelection: stillSelected,
+            reloadFields: stillSelected && draft.Equals(CurrentDraft()));
         StatusMessage = $"Saved template '{template.Name}'.";
     }
 
@@ -164,28 +172,64 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         }
 
         await _ruleAuthoring.DeleteUserTemplateAsync(target.Id).ConfigureAwait(true);
+
+        // Removed by the id that was deleted rather than by the row captured above: a save that completed during
+        // the delete replaced that row with a new list item, so the captured object was no longer in the list while
+        // the template it named still was. The selection only moves when it was still sitting on the deleted row —
+        // otherwise the completion would drop the user off the template they had gone on to.
+        var selectionWasOnTarget = SelectedTemplate is null
+            || string.Equals(SelectedTemplate.Template.Id, target.Id, StringComparison.OrdinalIgnoreCase);
         _loading = true;
         try
         {
-            Templates.Remove(selected);
-            SelectedTemplate = Templates.FirstOrDefault();
+            for (var i = Templates.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(Templates[i].Template.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    Templates.RemoveAt(i);
+                }
+            }
+
+            if (selectionWasOnTarget)
+            {
+                SelectedTemplate = Templates.FirstOrDefault();
+            }
         }
         finally
         {
             _loading = false;
         }
 
-        LoadFields(SelectedTemplate?.Template);
+        if (selectionWasOnTarget)
+        {
+            LoadFields(SelectedTemplate?.Template);
+        }
+
         StatusMessage = $"Deleted template '{target.Name}'.";
     }
 
-    private void ReplaceAndSelect(TemplateListItemViewModel item) => EditorCollection.ReplaceAndSelect(
+    private void ReplaceAndSelect(
+        TemplateListItemViewModel item,
+        bool keepSelection = true,
+        bool reloadFields = true) => EditorCollection.ReplaceAndSelect(
         Templates,
         item,
         entry => entry.Template.Id,
         value => _loading = value,
-        entry => SelectedTemplate = entry,
-        entry => LoadFields(entry.Template));
+        entry =>
+        {
+            if (keepSelection)
+            {
+                SelectedTemplate = entry;
+            }
+        },
+        entry =>
+        {
+            if (reloadFields)
+            {
+                LoadFields(entry.Template);
+            }
+        });
 
     private void LoadFields(CleanupTemplate? template)
     {

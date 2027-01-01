@@ -25,6 +25,13 @@ public sealed class SettingsViewModel
 
     public CustomRuleEditorViewModel CustomRules { get; }
 
+    /// <summary>
+    /// The settings writes either tab has started and that has not reached the store yet. Closing the dialog does
+    /// not wait for them, so whoever reloads the settings afterwards joins them first — otherwise the reload reads
+    /// the record as it looked before the change and the app goes back to the old values.
+    /// </summary>
+    public Task PendingPersistence => Task.WhenAll(General.PendingSave, Visibility.PendingSave);
+
     /// <summary>Loads settings, built-in template visibility, templates and custom rules into the editors.</summary>
     public async Task LoadAsync(UserSettings settings)
     {

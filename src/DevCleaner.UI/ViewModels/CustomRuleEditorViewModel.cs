@@ -101,7 +101,8 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
             return;
         }
 
-        var rule = CurrentDraft().Apply(selected.Rule.Id);
+        var draft = CurrentDraft();
+        var rule = draft.Apply(selected.Rule.Id);
         var result = await _ruleAuthoring.SaveCustomRuleAsync(rule).ConfigureAwait(true);
         if (!result.Saved)
         {
@@ -109,7 +110,14 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
             return;
         }
 
-        ReplaceAndSelect(new CustomRuleListItemViewModel(rule));
+        // The write ran without the UI waiting on it, so the editor may have moved on: the user can be on another
+        // row, or have typed further into this one. The row still has to take the record that reached the store, but
+        // the selection may not be stolen and the fields may not be reloaded over a newer draft.
+        var stillSelected = ReferenceEquals(SelectedRule, selected);
+        ReplaceAndSelect(
+            new CustomRuleListItemViewModel(rule),
+            keepSelection: stillSelected,
+            reloadFields: stillSelected && draft.Equals(CurrentDraft()));
         StatusMessage = $"Saved custom rule '{rule.Name}'.";
     }
 
@@ -129,28 +137,64 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
         }
 
         await _ruleAuthoring.DeleteCustomRuleAsync(target.Id).ConfigureAwait(true);
+
+        // Removed by the id that was deleted rather than by the row captured above: a save that completed during
+        // the delete replaced that row with a new list item, so the captured object was no longer in the list while
+        // the rule it named still was. The selection only moves when it was still sitting on the deleted row —
+        // otherwise the completion would drop the user off the rule they had gone on to.
+        var selectionWasOnTarget = SelectedRule is null
+            || string.Equals(SelectedRule.Rule.Id, target.Id, StringComparison.OrdinalIgnoreCase);
         _loading = true;
         try
         {
-            Rules.Remove(selected);
-            SelectedRule = Rules.FirstOrDefault();
+            for (var i = Rules.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(Rules[i].Rule.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    Rules.RemoveAt(i);
+                }
+            }
+
+            if (selectionWasOnTarget)
+            {
+                SelectedRule = Rules.FirstOrDefault();
+            }
         }
         finally
         {
             _loading = false;
         }
 
-        LoadFields(SelectedRule?.Rule);
+        if (selectionWasOnTarget)
+        {
+            LoadFields(SelectedRule?.Rule);
+        }
+
         StatusMessage = $"Deleted custom rule '{target.Name}'.";
     }
 
-    private void ReplaceAndSelect(CustomRuleListItemViewModel item) => EditorCollection.ReplaceAndSelect(
+    private void ReplaceAndSelect(
+        CustomRuleListItemViewModel item,
+        bool keepSelection = true,
+        bool reloadFields = true) => EditorCollection.ReplaceAndSelect(
         Rules,
         item,
         entry => entry.Rule.Id,
         value => _loading = value,
-        entry => SelectedRule = entry,
-        entry => LoadFields(entry.Rule));
+        entry =>
+        {
+            if (keepSelection)
+            {
+                SelectedRule = entry;
+            }
+        },
+        entry =>
+        {
+            if (reloadFields)
+            {
+                LoadFields(entry.Rule);
+            }
+        });
 
     private void LoadFields(CustomRule? rule)
     {

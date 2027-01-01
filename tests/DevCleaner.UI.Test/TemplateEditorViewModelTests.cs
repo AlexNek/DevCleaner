@@ -293,6 +293,59 @@ public sealed class TemplateEditorViewModelTests
         harness.Rules.UserTemplates.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Typing_in_the_editor_while_the_save_runs_keeps_the_newer_text()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        vm.SelectedTemplate = vm.Templates[2];
+        vm.Name = "My cache";
+        gate!.ArmSaves = true;
+
+        var save = vm.SaveTemplateCommand.ExecuteAsync(null);
+        gate.SaveEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // The user keeps typing while the write runs. The row takes the record that reached the store, but the
+        // fields hold a newer draft than the one that was saved, so the completion may not reload over them.
+        vm.Name = "My cache renamed while saving";
+        gate.SaveRelease.Set();
+        await save;
+
+        vm.Templates.Should().ContainSingle(item => item.Template.Id == "user-a").Which.Template.Name
+            .Should().Be("My cache", "the row shows the record that reached the store");
+        vm.Name.Should().Be("My cache renamed while saving", "a draft typed over a pending save is newer than what was saved");
+        vm.StatusMessage.Should().Be("Saved template 'My cache'.");
+    }
+
+    [Fact]
+    public async Task A_delete_that_lands_after_the_row_was_replaced_removes_the_row_of_the_deleted_id()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        vm.SelectedTemplate = vm.Templates[2];
+        harness.Dialogs.ConfirmResult = true;
+        gate!.ArmDeletes = true;
+
+        var delete = vm.DeleteTemplateCommand.ExecuteAsync(null);
+        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // A save that completes inside the delete's window replaces the row with a new list item, so the object the
+        // delete captured is no longer the one on screen while the template it named still is.
+        vm.Name = "My cache renamed";
+        await vm.SaveTemplateCommand.ExecuteAsync(null);
+        gate.DeleteRelease.Set();
+        await delete;
+
+        vm.Templates.Select(item => item.Template.Id).Should()
+            .Equal(new[] { "dotnet", "javascript-typescript" }, "the delete removes the template it deleted, not the list item it happened to capture");
+        vm.SelectedTemplate!.Template.Id.Should().Be("dotnet");
+        vm.Name.Should().Be(".NET / C#");
+    }
+
     private static async Task<TemplateEditorViewModel> CreateLoadedAsync()
     {
         var vm = new TemplateEditorViewModel(
@@ -310,9 +363,11 @@ public sealed class TemplateEditorViewModelTests
 
         public TemplateEditorViewModel ViewModel { get; }
 
-        public Harness()
+        public Harness(Func<IRuleStore, IRuleStore>? wrapRules = null)
         {
-            ViewModel = new TemplateEditorViewModel(new RuleAuthoringHandler(Rules), Dialogs);
+            ViewModel = new TemplateEditorViewModel(
+                new RuleAuthoringHandler(wrapRules?.Invoke(Rules) ?? Rules),
+                Dialogs);
         }
     }
 }

@@ -11,7 +11,8 @@ namespace DevCleaner.UI.Services;
 public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger) : ISessionSaveQueue
 {
     /// <summary>
-    /// How long <see cref="Dispose"/> waits for the writes already queued or in flight before it writes the rest inline.
+    /// How long <see cref="Dispose"/> waits for the writes already queued or in flight before it gives up and lets
+    /// the consumer finish them on its own.
     /// </summary>
     internal static readonly TimeSpan ExitFlushTimeout = TimeSpan.FromSeconds(2);
 
@@ -65,27 +66,25 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
     public void Dispose()
     {
         // Disposed first, so nothing new can be scheduled and the consumer's remaining work is a finite list it drains
-        // in submission order. The consumer is then waited out *before* the leftover is written: it may still be
-        // writing an older snapshot of the same profile, and two writers of one target both stage and move that same
-        // path, so a leftover that lands first is overwritten by the older snapshot the consumer is still writing.
+        // in submission order. The consumer is then waited out, and it is the *only* writer: it clears _drained solely
+        // when the queue is empty, so a wait that succeeds means every queued snapshot already reached the store.
+        logger.LogDebug("Disposing the session save queue and draining any queued snapshot");
         lock (_gate)
         {
             _disposed = true;
         }
 
-        _drained.Wait(ExitFlushTimeout);
-
-        List<KeyValuePair<string, SessionSnapshot>> leftover;
-        lock (_gate)
+        if (_drained.Wait(ExitFlushTimeout))
         {
-            leftover = _pending.ToList();
-            _pending.Clear();
+            return;
         }
 
-        foreach (var (profileId, snapshot) in leftover)
-        {
-            WriteInline(profileId, snapshot);
-        }
+        // A timed-out wait proves nothing about where the in-flight write is — it may be mid-way through staging and
+        // moving this very profile's path. Writing the queued snapshot here would be a second writer of one target,
+        // and the older snapshot that is still running would land last. The snapshot is left to the consumer, which
+        // keeps draining after this returns, and the give-up is reported instead of being papered over.
+        logger.LogWarning(
+            "The session save queue was disposed while a write is still running; the queued snapshots are left to that writer instead of a second one");
     }
 
     /// <summary>Waits until no write is running; a consumer only stays alive while something is pending.</summary>
@@ -148,24 +147,6 @@ public sealed class SessionSaveQueue(ScanSessionHandler handler, ILogger logger)
             {
                 logger.LogError(ex, "Saving the discovery session of profile {ProfileId} failed", next.Key);
             }
-        }
-    }
-
-    private void WriteInline(string profileId, SessionSnapshot snapshot)
-    {
-        try
-        {
-            handler.Save(
-                profileId,
-                snapshot.Findings,
-                snapshot.RootWarnings,
-                snapshot.Warnings,
-                snapshot.Elapsed,
-                snapshot.CleanupPausedForLater);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Saving the discovery session of profile {ProfileId} failed during the exit flush", profileId);
         }
     }
 }

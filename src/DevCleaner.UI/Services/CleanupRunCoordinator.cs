@@ -47,40 +47,49 @@ public sealed class CleanupRunCoordinator(
         // a nested message frame, so leaving the guard free across them let a scan clear the findings, delete the
         // session file and then have this cleanup write its own older snapshot back over the scan's result.
         _context.IsCleanupPending = true;
-        var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
-        if (profile is null)
+        // The reservation belongs to this method only until the run itself takes it over inside ExecuteAsync. Without
+        // the guard below, an exception out of the profile save, the confirmation build or the confirmation dialog
+        // left IsCleanupPending set, and IsBusy then kept every later scan and cleanup out forever.
+        var handedOver = false;
+        try
         {
-            ReleaseReservation();
-            progress.StatusText = "Select or create a profile before cleaning up.";
-            return;
-        }
+            var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
+            if (profile is null)
+            {
+                progress.StatusText = "Select or create a profile before cleaning up.";
+                return;
+            }
 
-        var targets = findings.GetFindings();
-        var confirmation = cleanupHandler.BuildConfirmation(profile, session.Settings, targets);
-        if (!confirmation.HasActions)
-        {
-            ReleaseReservation();
-            progress.StatusText = "Nothing is marked for cleanup. Mark findings as Move to Archive, Recycle Bin or Delete permanently first.";
-            return;
-        }
+            var targets = findings.GetFindings();
+            var confirmation = cleanupHandler.BuildConfirmation(profile, session.Settings, targets);
+            if (!confirmation.HasActions)
+            {
+                progress.StatusText = "Nothing is marked for cleanup. Mark findings as Move to Archive, Recycle Bin or Delete permanently first.";
+                return;
+            }
 
-        var decision = PausedForLater && !confirmation.RequiresPermanentAcknowledgment
-            ? new CleanupConfirmationResult(true, false)
-            : dialogs.ConfirmCleanup(confirmation);
-        if (!decision.Confirmed)
-        {
-            ReleaseReservation();
-            progress.StatusText = "Cleanup cancelled before any change was made.";
-            return;
-        }
+            var decision = PausedForLater && !confirmation.RequiresPermanentAcknowledgment
+                ? new CleanupConfirmationResult(true, false)
+                : dialogs.ConfirmCleanup(confirmation);
+            if (!decision.Confirmed)
+            {
+                progress.StatusText = "Cleanup cancelled before any change was made.";
+                return;
+            }
 
-        await ExecuteAsync(new CleanupRequest
+            handedOver = true;
+            await ExecuteAsync(new CleanupRequest
+            {
+                Profile = profile,
+                Settings = session.Settings,
+                Findings = targets,
+                PermanentDeletionAcknowledged = decision.PermanentAcknowledged,
+            }, confirmation).ConfigureAwait(true);
+        }
+        finally
         {
-            Profile = profile,
-            Settings = session.Settings,
-            Findings = targets,
-            PermanentDeletionAcknowledged = decision.PermanentAcknowledged,
-        }, confirmation).ConfigureAwait(true);
+            if (!handedOver) ReleaseReservation();
+        }
     }
 
     /// <summary>Releases the guard taken ahead of the profile save when the run turns out not to execute.</summary>

@@ -234,6 +234,57 @@ public sealed class CustomRuleEditorViewModelTests
         vm.StatusMessage.Should().Be("Deleted custom rule 'Rule 2'.");
     }
 
+    [Fact]
+    public async Task Typing_in_the_editor_while_the_save_runs_keeps_the_newer_text()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        gate!.ArmSaves = true;
+
+        var save = vm.SaveRuleCommand.ExecuteAsync(null);
+        gate.SaveEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // The user keeps typing while the write runs. The row takes the record that reached the store, but the
+        // fields hold a newer draft than the one that was saved, so the completion may not reload over them.
+        vm.Name = "Rule 1 renamed while saving";
+        gate.SaveRelease.Set();
+        await save;
+
+        vm.Rules.Should().ContainSingle().Which.Rule.Name
+            .Should().Be("Rule 1", "the row shows the record that reached the store");
+        vm.Name.Should().Be("Rule 1 renamed while saving", "a draft typed over a pending save is newer than what was saved");
+        vm.StatusMessage.Should().Be("Saved custom rule 'Rule 1'.");
+    }
+
+    [Fact]
+    public async Task A_delete_that_lands_after_the_row_was_replaced_removes_the_row_of_the_deleted_id()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        harness.Rules.CustomRules.Add(Rule("rule-2", "Rule 2", "temp"));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        harness.Dialogs.ConfirmResult = true;
+        gate!.ArmDeletes = true;
+
+        var delete = vm.DeleteRuleCommand.ExecuteAsync(null);
+        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // A save that completes inside the delete's window replaces the row with a new list item, so the object the
+        // delete captured is no longer the one on screen while the rule it named still is.
+        vm.Name = "Rule 1 renamed";
+        await vm.SaveRuleCommand.ExecuteAsync(null);
+        gate.DeleteRelease.Set();
+        await delete;
+
+        vm.Rules.Select(item => item.Rule.Id).Should().Equal(new[] { "rule-2" },
+            "the delete removes the rule it deleted, not the list item it happened to capture");
+        vm.SelectedRule!.Rule.Id.Should().Be("rule-2");
+        vm.Name.Should().Be("Rule 2");
+    }
+
     private static CustomRule Rule(string id, string name, string directoryName)
     {
         return new CustomRule
@@ -261,9 +312,11 @@ public sealed class CustomRuleEditorViewModelTests
 
         public CustomRuleEditorViewModel ViewModel { get; }
 
-        public Harness()
+        public Harness(Func<IRuleStore, IRuleStore>? wrapRules = null)
         {
-            ViewModel = new CustomRuleEditorViewModel(new RuleAuthoringHandler(Rules), Dialogs);
+            ViewModel = new CustomRuleEditorViewModel(
+                new RuleAuthoringHandler(wrapRules?.Invoke(Rules) ?? Rules),
+                Dialogs);
         }
     }
 }

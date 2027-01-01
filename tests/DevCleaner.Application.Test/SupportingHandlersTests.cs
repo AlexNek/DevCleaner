@@ -312,6 +312,116 @@ public sealed class SettingsHandlerTests
 
         act.Should().Throw<ArgumentNullException>();
     }
+
+    [Fact]
+    public async Task ASaveSubmittedBehindAnUpdateThatIsStillWritingIsTheValueThatEndsOnDisk()
+    {
+        var store = new GatedSettingsStore { Settings = new UserSettings { AgeThresholdDays = 30 } };
+        var handler = new SettingsHandler(store);
+
+        var update = handler.UpdateAsync(latest => latest with { HistoryRetentionRuns = 7 });
+        store.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        // The whole-record save is submitted second, so it is the newest value and must be the one that lands.
+        var newest = store.Settings with { DiscoverySessionDirectory = @"D:\test\sessions" };
+        var save = handler.SaveAsync(newest);
+
+        // The first write is held, so a handler that does not queue its writes lets this one reach the store beside
+        // it and land first. A handler that does queue them leaves the wait empty, and the release orders the two.
+        store.SecondWriteLanded.Wait(TimeSpan.FromMilliseconds(500));
+        store.Release.Set();
+        await Task.WhenAll(update, save);
+
+        store.Settings.Should().Be(newest, "the settings the app reads back have to be the newest that were submitted");
+        store.Saved.Select(settings => settings.DiscoverySessionDirectory).Should()
+            .Equal(new string?[] { null, @"D:\test\sessions" }, "the writes reach the store in the order they were submitted");
+    }
+
+    /// <summary>
+    /// A refused write (full drive, held file, cache that withholds publication) must not be surfaced to the caller
+    /// as if it had landed. The <see cref="SettingsHandler.UpdateAsync"/> contract is "the record the store now
+    /// holds", so the caller can carry that as its own copy without starting from a value the file never accepted.
+    /// </summary>
+    [Fact]
+    public async Task UpdateAsync_returns_the_record_the_store_holds_when_the_write_is_refused()
+    {
+        var store = new RefusingSettingsStore { Settings = new UserSettings { AgeThresholdDays = 30 } };
+        var handler = new SettingsHandler(store);
+
+        var returned = await handler.UpdateAsync(latest => latest with { AgeThresholdDays = 90 });
+
+        returned.AgeThresholdDays.Should().Be(30,
+            "the caller must not carry the rejected proposal as its copy — a downstream reader of that value would show a change that never landed");
+        store.Settings.AgeThresholdDays.Should().Be(30);
+    }
+
+    /// <summary>Settings store that drops every Save; models a decorator (or a drive) that refuses the write.</summary>
+    private sealed class RefusingSettingsStore : ISettingsStore
+    {
+        public UserSettings Settings { get; set; } = new();
+
+        public UserSettings Load() => Settings;
+
+        public void Save(UserSettings settings)
+        {
+            // The write never reaches the record — the store keeps what it had.
+        }
+    }
+
+    /// <summary>A settings store that can hold one write mid-flight, so a test controls which write lands first.</summary>
+    private sealed class GatedSettingsStore : ISettingsStore
+    {
+        private readonly ManualResetEventSlim _entered = new(false);
+        private readonly ManualResetEventSlim _release = new(false);
+        private readonly ManualResetEventSlim _secondWriteLanded = new(false);
+        private readonly List<UserSettings> _saved = [];
+        private int _calls;
+
+        public UserSettings Settings { get; set; } = new();
+
+        public ManualResetEventSlim Entered => _entered;
+
+        public ManualResetEventSlim Release => _release;
+
+        /// <summary>Set once a second write has committed while the first one is still held.</summary>
+        public ManualResetEventSlim SecondWriteLanded => _secondWriteLanded;
+
+        /// <summary>The record of every settings write that reached the store, in the order they committed.</summary>
+        public List<UserSettings> Saved
+        {
+            get
+            {
+                lock (_saved)
+                {
+                    return [.. _saved];
+                }
+            }
+        }
+
+        public UserSettings Load() => Settings;
+
+        public void Save(UserSettings settings)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            if (call == 1)
+            {
+                _entered.Set();
+                _release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            lock (_saved)
+            {
+                _saved.Add(settings);
+            }
+
+            Settings = settings;
+
+            if (call == 2)
+            {
+                _secondWriteLanded.Set();
+            }
+        }
+    }
 }
 
 public sealed class HistoryHandlerTests

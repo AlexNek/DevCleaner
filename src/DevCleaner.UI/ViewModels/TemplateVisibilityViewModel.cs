@@ -26,6 +26,13 @@ public sealed partial class TemplateVisibilityViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = string.Empty;
 
+    /// <summary>
+    /// The settings write the last Save started, or a completed task when nothing is pending. The caller that
+    /// reloads the settings once the dialog is closed waits on this so it does not read back the record from
+    /// before the change. Completion only — a write that fails is reported by the Save command that ran it.
+    /// </summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
+
     /// <summary>Builds the checklist of built-in templates from the saved hidden identifiers.</summary>
     public async Task LoadAsync(UserSettings settings)
     {
@@ -57,7 +64,14 @@ public sealed partial class TemplateVisibilityViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveAsync()
+    private Task SaveAsync()
+    {
+        var write = SaveCoreAsync();
+        PendingSave = write.ContinueWith(static _ => { }, TaskScheduler.Default);
+        return write;
+    }
+
+    private async Task SaveCoreAsync()
     {
         var hidden = Templates
             .Where(item => !item.IsVisible)

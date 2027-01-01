@@ -9,8 +9,16 @@ namespace DevCleaner.UI.Views;
 public partial class MainWindow : FluentWindow
 {
     private System.Windows.Controls.DataGrid? _findingsGrid;
-    private bool _isStoppingCleanupForClose;
-    private bool _sessionSaveFlushed;
+
+    /// <summary>True while the close sequence is stopping a cleanup run and flushing the queued session writes.</summary>
+    private bool _isFinishingClose;
+
+    /// <summary>
+    /// True once that sequence has been started. Gives the close the sequence re-issues a way through the handler,
+    /// and makes sure a second close never repeats the wait — the queue's own disposal flush is what covers an exit
+    /// that bypasses this one (refactors/05 D2).
+    /// </summary>
+    private bool _closeSequenceStarted;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -29,44 +37,42 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if (_isStoppingCleanupForClose || !viewModel.IsCleaning)
+        if (_isFinishingClose)
         {
-            e.Cancel = _isStoppingCleanupForClose;
-            if (!e.Cancel)
-            {
-                await FlushSessionSaveAsync(viewModel);
-            }
-
+            // A repeat request (a second Alt+F4, the taskbar's Close) arrives while the stop or the flush is still
+            // running. Cancelling here is what keeps the window from going away mid-flush; the sequence below is the
+            // one that closes it.
+            e.Cancel = true;
             return;
         }
 
+        if (_closeSequenceStarted)
+        {
+            // The close this handler re-issued once the sequence finished: there is nothing left to wait for, and
+            // falling through without cancelling lets the window go.
+            return;
+        }
+
+        // Cancelled before the first await, so the window is still here when the flush completes. Awaiting it
+        // without cancelling let WPF destroy the window while the queued session writes were still running, and the
+        // flush was best effort at best.
         e.Cancel = true;
-        _isStoppingCleanupForClose = true;
+        _isFinishingClose = true;
+        _closeSequenceStarted = true;
         try
         {
-            await viewModel.StopCleanupForCloseAsync();
+            if (viewModel.IsCleaning)
+            {
+                await viewModel.StopCleanupForCloseAsync();
+            }
+
+            await viewModel.FlushSessionSaveAsync();
         }
         finally
         {
-            _isStoppingCleanupForClose = false;
-            await FlushSessionSaveAsync(viewModel);
+            _isFinishingClose = false;
             Close();
         }
-    }
-
-    /// <summary>
-    /// Gives the queued session writes one chance to reach the store on the path that closes the window; the queue's
-    /// own disposal flush covers the exits that bypass this one (refactors/05 D2). Once per close sequence.
-    /// </summary>
-    private async Task FlushSessionSaveAsync(MainViewModel viewModel)
-    {
-        if (_sessionSaveFlushed)
-        {
-            return;
-        }
-
-        _sessionSaveFlushed = true;
-        await viewModel.FlushSessionSaveAsync();
     }
 
     private async void OnContentRendered(object? sender, EventArgs e)

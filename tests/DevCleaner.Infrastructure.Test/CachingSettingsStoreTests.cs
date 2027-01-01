@@ -155,6 +155,85 @@ public sealed class CachingSettingsStoreTests
         (string.IsNullOrWhiteSpace(reloaded) ? first : reloaded).Should().Be(first);
     }
 
+    [Fact]
+    public void A_transient_read_failure_yields_defaults_without_sealing_the_cache_and_a_later_load_retries_the_inner()
+    {
+        var inner = new FlakyLoadStore { Settings = new UserSettings { AgeThresholdDays = 42 } };
+        inner.FailNext = true;
+        var store = new CachingSettingsStore(inner);
+
+        // The first read fails transiently: the caller still gets a record (defaults), but the cache must not
+        // adopt it — otherwise every later read in the process inherits the stand-in for a value the file does
+        // not actually hold.
+        var first = store.Load();
+        first.AgeThresholdDays.Should().Be(new UserSettings().AgeThresholdDays,
+            "the transient read failed and the decorator returns defaults as the stand-in");
+
+        inner.FailNext = false;
+        var second = store.Load();
+        second.AgeThresholdDays.Should().Be(42,
+            "a transient failure must leave the cache cold so a later load retries the inner store");
+        inner.LoadCalls.Should().Be(2, "the failed read must not have populated the cache");
+    }
+
+    [Fact]
+    public void A_missing_file_is_reported_as_a_successful_read_and_the_cache_keeps_the_defaults()
+    {
+        var inner = new FlakyLoadStore { Settings = new UserSettings(), MissingFile = true };
+        var store = new CachingSettingsStore(inner);
+
+        var first = store.Load();
+        var second = store.Load();
+
+        first.AgeThresholdDays.Should().Be(new UserSettings().AgeThresholdDays);
+        second.Should().BeSameAs(first);
+        inner.LoadCalls.Should().Be(1,
+            "a settings file that has never been written is what the defaults describe; the cache is allowed to keep that answer");
+    }
+
+    /// <summary>A store that reports its read outcome through <see cref="ISettingsLoadReporter"/> on demand.</summary>
+    private sealed class FlakyLoadStore : ISettingsLoadReporter
+    {
+        private int _loadCalls;
+
+        public UserSettings Settings { get; set; } = new();
+
+        /// <summary>When true the next read reports a transient failure and hands back defaults.</summary>
+        public bool FailNext { get; set; }
+
+        /// <summary>When true the store behaves as if no file exists: a successful read of the defaults.</summary>
+        public bool MissingFile { get; set; }
+
+        public int LoadCalls => Volatile.Read(ref _loadCalls);
+
+        public UserSettings Load()
+        {
+            _ = TryLoad(out var settings);
+            return settings;
+        }
+
+        public void Save(UserSettings settings) => Settings = settings;
+
+        public bool TryLoad(out UserSettings settings)
+        {
+            Interlocked.Increment(ref _loadCalls);
+            if (FailNext)
+            {
+                settings = new UserSettings();
+                return false;
+            }
+
+            if (MissingFile)
+            {
+                settings = new UserSettings();
+                return true;
+            }
+
+            settings = Settings;
+            return true;
+        }
+    }
+
     private sealed class CountingSettingsStore : ISettingsStore
     {
         private int _loadCalls;

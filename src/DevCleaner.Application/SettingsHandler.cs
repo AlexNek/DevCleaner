@@ -10,11 +10,16 @@ public sealed class SettingsHandler
     private readonly ISettingsStore _settingsStore;
 
     /// <summary>
-    /// Serialises <see cref="UpdateAsync"/> so two callers that each change different fields of the one
-    /// settings record cannot both read the same base and then overwrite each other. Non-blocking: the
-    /// waiters await, no thread is held.
+    /// One ordered writer for the whole settings record. Every read-modify-write and every whole-record save
+    /// is chained behind the work already submitted, so two callers that each change different fields cannot
+    /// both read the same base and overwrite each other, and the newest submitted record is the last one the
+    /// store sees. Chained tasks rather than a semaphore: a semaphore does not promise its waiters any order,
+    /// and the order the writes land in is exactly what this guard exists to control. Non-blocking: the waiters
+    /// await, no thread is held.
     /// </summary>
-    private readonly SemaphoreSlim _updateGate = new(1, 1);
+    private readonly object _sequenceGate = new();
+
+    private Task _sequence = Task.CompletedTask;
 
     public SettingsHandler(ISettingsStore settingsStore)
     {
@@ -38,37 +43,55 @@ public sealed class SettingsHandler
     public Task SaveAsync(UserSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return Task.Run(() => _settingsStore.Save(settings));
+        return Enqueue(() => _settingsStore.Save(settings));
     }
 
     /// <summary>
     /// Reads the settings the store holds, applies <paramref name="mutate"/> and persists the result as one
-    /// indivisible step, and returns what was written. The read, the change and the write run together off
-    /// the calling thread and inside <see cref="_updateGate"/>, so a second concurrent update of a different
-    /// field is queued behind it and sees this write in its own base. The delegate must build a new record
-    /// from its argument and captured values only — it runs on a pool thread and must touch no UI state.
+    /// indivisible step, and returns the record the store actually holds afterwards. The read, the change and
+    /// the write run together off the calling thread and inside the ordered writer, so a second concurrent
+    /// update of a different field is queued behind it and sees this write in its own base. When the store
+    /// refuses the write (a decorator that gates its cache on a reporter's answer, a full drive, a file held
+    /// elsewhere) the caller sees the value that is still on disk rather than the proposal that never landed.
+    /// The delegate must build a new record from its argument and captured values only — it runs on a pool
+    /// thread and must touch no UI state.
     /// </summary>
     public Task<UserSettings> UpdateAsync(Func<UserSettings, UserSettings> mutate)
     {
         ArgumentNullException.ThrowIfNull(mutate);
-        return UpdateCoreAsync(mutate);
+        return Enqueue(() =>
+        {
+            var latest = mutate(_settingsStore.Load());
+            _settingsStore.Save(latest);
+            // Ask the store what it now holds rather than trusting the proposal: a refused write leaves the
+            // cached record unchanged, and callers that carry the returned value as their own copy must not
+            // start from a record the file never received.
+            return _settingsStore.Load();
+        });
     }
 
-    private async Task<UserSettings> UpdateCoreAsync(Func<UserSettings, UserSettings> mutate)
+    /// <summary>
+    /// Appends <paramref name="work"/> to the handler's single writer chain and returns its task. Each unit runs
+    /// on a pool thread only after the one submitted before it has finished, whatever that one returned. A unit
+    /// that faults does not strand the ones behind it — the next writer still needs its settings persisted.
+    /// </summary>
+    private Task<T> Enqueue<T>(Func<T> work)
     {
-        await _updateGate.WaitAsync();
-        try
+        lock (_sequenceGate)
         {
-            return await Task.Run(() =>
-            {
-                var latest = mutate(_settingsStore.Load());
-                _settingsStore.Save(latest);
-                return latest;
-            });
-        }
-        finally
-        {
-            _updateGate.Release();
+            var scheduled = _sequence.ContinueWith(
+                _ => work(),
+                CancellationToken.None,
+                TaskContinuationOptions.DenyChildAttach,
+                TaskScheduler.Default);
+            _sequence = scheduled;
+            return scheduled;
         }
     }
+
+    private Task Enqueue(Action work) => Enqueue<object?>(() =>
+    {
+        work();
+        return null;
+    });
 }

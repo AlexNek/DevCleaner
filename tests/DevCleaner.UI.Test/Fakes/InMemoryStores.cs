@@ -268,3 +268,88 @@ public sealed class InMemoryHistoryStore : IHistoryStore
         };
     }
 }
+
+/// <summary>
+/// Wraps a rule store and can hold the first armed template/rule write or delete so a test controls what the editor
+/// does while its own persistence is still in flight (refactors/05 pass 12: a save or delete that completes must not
+/// write back over a draft the user typed, or a selection the user moved, during that window).
+/// </summary>
+public sealed class GatedRuleStore : IRuleStore, IDisposable
+{
+    private readonly IRuleStore _inner;
+    private int _heldSave;
+    private int _heldDelete;
+
+    public GatedRuleStore(IRuleStore inner)
+    {
+        _inner = inner;
+    }
+
+    public bool ArmSaves { get; set; }
+
+    public bool ArmDeletes { get; set; }
+
+    public ManualResetEventSlim SaveEntered { get; } = new(false);
+
+    public ManualResetEventSlim SaveRelease { get; } = new(false);
+
+    public ManualResetEventSlim DeleteEntered { get; } = new(false);
+
+    public ManualResetEventSlim DeleteRelease { get; } = new(false);
+
+    public IReadOnlyList<CleanupTemplate> LoadBuiltInTemplates() => _inner.LoadBuiltInTemplates();
+
+    public IReadOnlyList<CleanupTemplate> LoadUserTemplates() => _inner.LoadUserTemplates();
+
+    public IReadOnlyList<CustomRule> LoadCustomRules() => _inner.LoadCustomRules();
+
+    public void SaveUserTemplate(CleanupTemplate template)
+    {
+        HoldFirstSave();
+        _inner.SaveUserTemplate(template);
+    }
+
+    public void DeleteUserTemplate(string templateId)
+    {
+        HoldFirstDelete();
+        _inner.DeleteUserTemplate(templateId);
+    }
+
+    public void SaveCustomRule(CustomRule rule)
+    {
+        HoldFirstSave();
+        _inner.SaveCustomRule(rule);
+    }
+
+    public void DeleteCustomRule(string ruleId)
+    {
+        HoldFirstDelete();
+        _inner.DeleteCustomRule(ruleId);
+    }
+
+    public void Dispose()
+    {
+        SaveEntered.Dispose();
+        SaveRelease.Dispose();
+        DeleteEntered.Dispose();
+        DeleteRelease.Dispose();
+    }
+
+    private void HoldFirstSave()
+    {
+        if (ArmSaves && Interlocked.Exchange(ref _heldSave, 1) == 0)
+        {
+            SaveEntered.Set();
+            SaveRelease.Wait(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    private void HoldFirstDelete()
+    {
+        if (ArmDeletes && Interlocked.Exchange(ref _heldDelete, 1) == 0)
+        {
+            DeleteEntered.Set();
+            DeleteRelease.Wait(TimeSpan.FromSeconds(10));
+        }
+    }
+}

@@ -45,6 +45,10 @@ public sealed class ProfileSyncCoordinator(
         if (!await session.SwitchActiveProfileAsync(profile).ConfigureAwait(true)) return;
         if (profile is not null && session.ShouldRestoreFor(profile) && !await session.RestoreSessionAsync(profile).ConfigureAwait(true))
         {
+            // The user may have picked another profile while this restore was loading; the generation check inside
+            // RestoreSessionAsync has already stopped the stale findings from being applied, and the newer switch's
+            // own completion will report its status. Writing the "no saved session" line here would overwrite that.
+            if (!string.Equals(profile.Id, session.LatestRequestedActiveProfileId, StringComparison.OrdinalIgnoreCase)) return;
             progress.StatusText = $"Switched to profile '{profile.Name}'. No saved discovery session; run Scan to discover candidates.";
         }
 
@@ -52,7 +56,10 @@ public sealed class ProfileSyncCoordinator(
     }
 
     private Task PersistViewPreferenceAsync()
-        => session.ShowFindingsCharts == findings.ShowCharts
+        // Compared against the value the last save was started for rather than the record on disk: while a write is
+        // still running the persisted copy still shows the previous choice, so a re-select of that previous choice
+        // would be mistaken for a no-op and dropped.
+        => session.LatestRequestedShowFindingsCharts == findings.ShowCharts
             ? Task.CompletedTask
             : session.PersistShowFindingsChartsAsync(findings.ShowCharts);
 

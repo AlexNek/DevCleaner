@@ -20,6 +20,15 @@ public sealed class ProfileCatalog(
     private bool _isLoading;
 
     /// <summary>
+    /// The selection the user last asked for, whether or not its transition has run yet. A transition that is
+    /// still queued behind another one checks this against its own profile and stands down when they differ.
+    /// </summary>
+    private Profile? _pendingTransition;
+
+    /// <summary>The transition queued last; the next one waits for it, so at most one profile switch runs at a time.</summary>
+    private Task _transitions = Task.CompletedTask;
+
+    /// <summary>
     /// The in-flight work the last selection change started (persist the outgoing profile, load the new fields,
     /// then await what the raise set in motion); <see cref="Task.CompletedTask"/> when nothing is running.
     /// </summary>
@@ -105,6 +114,7 @@ public sealed class ProfileCatalog(
     public void ApplyExternalProfile(Profile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        _pendingTransition = profile;
         _loadedProfile = profile;
         var index = IndexOf(profile.Id);
         _isLoading = true;
@@ -129,9 +139,14 @@ public sealed class ProfileCatalog(
     public void HandleSelectedProfileChanged(Profile? value)
     {
         if (_isLoading || value is null) return;
-        if (_loadedProfile is not null && string.Equals(_loadedProfile.Id, value.Id, StringComparison.OrdinalIgnoreCase)) return;
 
-        PendingProfileSync = PersistLoadAndSyncAsync(value);
+        // The pending request counts as the current profile here: selecting the profile a queued transition is
+        // already heading to must not queue a second one, and selecting it back again must be recorded as the
+        // newest request so the queued one stands down.
+        if ((_pendingTransition ?? _loadedProfile) is { } current && string.Equals(current.Id, value.Id, StringComparison.OrdinalIgnoreCase)) return;
+
+        _pendingTransition = value;
+        PendingProfileSync = QueueTransition(value);
     }
 
     public async Task NewProfileAsync()
@@ -175,6 +190,7 @@ public sealed class ProfileCatalog(
 
     private void Activate(Profile profile)
     {
+        _pendingTransition = profile;
         LoadProfileFields(profile);
         _isLoading = true;
         try
@@ -193,11 +209,47 @@ public sealed class ProfileCatalog(
         }
     }
 
-    private async Task PersistLoadAndSyncAsync(Profile value)
+    /// <summary>
+    /// Queues a profile switch behind the one already running. Two rapid selections used to start two switches at
+    /// once: each persisted the fields as the profile it thought was outgoing, and the first one to come back loaded
+    /// its own profile over the editor and reported it as the active one, leaving the selection, the fields and the
+    /// persisted active profile disagreeing.
+    /// </summary>
+    private Task QueueTransition(Profile requested)
     {
+        var queued = RunTransitionAsync(requested, _transitions);
+        _transitions = queued;
+        return queued;
+    }
+
+    /// <summary>
+    /// One profile switch, started on the UI thread and resumed on it. It waits for the switch queued before it so
+    /// the two never persist over each other, and stands down if the user has since asked for another profile.
+    /// </summary>
+    private async Task RunTransitionAsync(Profile requested, Task previous)
+    {
+        if (!previous.IsCompleted)
+        {
+            try
+            {
+                await previous.ConfigureAwait(true);
+            }
+            catch
+            {
+                // A switch that faulted must not strand the ones queued behind it: the store still has to be
+                // written for whichever profile the user settles on.
+            }
+        }
+
+        if (!string.Equals(_pendingTransition?.Id, requested.Id, StringComparison.OrdinalIgnoreCase)) return;
+
         await PersistLoadedAsync().ConfigureAwait(true);
-        LoadProfileFields(value);
-        owner.RaiseActiveProfileChanged(value);
+        // Checked again after the write: the user may have moved on while it ran, and applying a switch they have
+        // already undone is what puts the editor and the persisted selection out of step.
+        if (!string.Equals(_pendingTransition?.Id, requested.Id, StringComparison.OrdinalIgnoreCase)) return;
+
+        LoadProfileFields(requested);
+        owner.RaiseActiveProfileChanged(requested);
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
     }
 

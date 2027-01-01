@@ -35,10 +35,25 @@ public sealed partial class HistoryViewModel : ObservableObject
     /// <summary>The in-flight load of the selected run's entries; completed when nothing is loading.</summary>
     public Task PendingSelectionLoad { get; private set; } = Task.CompletedTask;
 
+    /// <summary>
+    /// Bumped on every selection change. An entry load carries the value it started with and applies its result
+    /// only while that value is still current, so a load that came back from a run the user has clicked past
+    /// cannot append its entries a second time into the newer selection. Touched only on the UI thread.
+    /// </summary>
+    private int _selectionGeneration;
+
+    /// <summary>
+    /// Bumped when a refresh starts and as soon as a deletion or a clear starts. The refresh that read the index
+    /// before the mutation then stands down instead of writing the deleted run back into the list. Touched only on
+    /// the UI thread.
+    /// </summary>
+    private int _refreshGeneration;
+
     partial void OnSelectedRunChanged(HistoryRunViewModel? value)
     {
+        var generation = ++_selectionGeneration;
         SelectedEntries.Clear();
-        PendingSelectionLoad = LoadSelectedEntriesAsync(value);
+        PendingSelectionLoad = LoadSelectedEntriesAsync(value, generation);
     }
 
     /// <summary>
@@ -51,7 +66,9 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand]
     public async Task RefreshAsync()
     {
+        var generation = ++_refreshGeneration;
         var runs = await _historyHandler.LoadRunsAsync().ConfigureAwait(true);
+        if (generation != _refreshGeneration) return;
         ApplyRuns(runs);
         await PendingSelectionLoad.ConfigureAwait(true);
     }
@@ -88,6 +105,9 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
+        // Invalidated before the write rather than after it: a refresh that read the index while this was running
+        // holds a summary of a run that is about to stop existing, and applying it would put that run back.
+        _refreshGeneration++;
         await _historyHandler.DeleteRunAsync(runId).ConfigureAwait(true);
         StatusMessage = $"Deleted history run '{runId}'.";
         await RefreshAsync().ConfigureAwait(true);
@@ -107,6 +127,7 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
+        _refreshGeneration++;
         await _historyHandler.ClearAsync().ConfigureAwait(true);
         StatusMessage = "Local cleanup history cleared.";
         await RefreshAsync().ConfigureAwait(true);
@@ -141,7 +162,7 @@ public sealed partial class HistoryViewModel : ObservableObject
             : $"Export failed: {result.Error}";
     }
 
-    private async Task LoadSelectedEntriesAsync(HistoryRunViewModel? value)
+    private async Task LoadSelectedEntriesAsync(HistoryRunViewModel? value, int generation)
     {
         if (value is null)
         {
@@ -150,7 +171,9 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         var runId = value.Run.Id;
         var run = await _historyHandler.LoadRunAsync(runId).ConfigureAwait(true);
-        if (!ReferenceEquals(SelectedRun, value))
+        // Compared by generation and not by reference: clicking away and back leaves SelectedRun holding the same
+        // object, so a reference check let the abandoned first load append its entries beside the newer one's.
+        if (generation != _selectionGeneration)
         {
             return;
         }

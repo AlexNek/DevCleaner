@@ -96,7 +96,7 @@ public sealed class SessionSaveQueueTests : IDisposable
     }
 
     [Fact]
-    public void Dispose_writes_the_pending_snapshot_and_tolerates_the_in_flight_one()
+    public async Task Dispose_writes_the_pending_snapshot_and_tolerates_the_in_flight_one()
     {
         _store.BlockWrites = true;
         _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(1)));
@@ -104,11 +104,39 @@ public sealed class SessionSaveQueueTests : IDisposable
         _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(2)));
 
         var disposed = Task.Run(_queue.Dispose);
-        _store.Release();
-
+        // Only the write already in flight stays held; a write the exit flush starts now commits at once.
+        _store.BlockWrites = false;
         disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        _store.Load("p1").Should().NotBeNull();
-        _store.SavedElapsed.Should().Contain(TimeSpan.FromSeconds(2));
+        _store.Release();
+        await _queue.FlushAsync();
+
+        _store.Load("p1")!.Elapsed.Should().Be(
+            TimeSpan.FromSeconds(2),
+            "the newest snapshot has to be the one that survives the exit flush, not the write it queued behind");
+        _store.SavedElapsed.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Dispose_that_gives_up_on_a_stuck_write_leaves_the_queued_one_to_the_same_writer()
+    {
+        _store.BlockWrites = true;
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(1)));
+        _store.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        _queue.Schedule("p1", Snapshot(TimeSpan.FromSeconds(2)));
+
+        // The bounded exit wait expires while the older snapshot is still being written. Writing the newer one here
+        // would be a second writer of the same path, and the older snapshot it is mid-way through lands last.
+        var disposed = Task.Run(_queue.Dispose);
+        disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+
+        _logger.Messages.Should().Contain(
+            message => message.Contains("still running", StringComparison.Ordinal),
+            "giving up on the in-flight write has to be reported rather than papered over with a second write");
+        _store.Release();
+        await _queue.FlushAsync();
+
+        _store.MaxConcurrentWrites.Should().Be(1);
+        _store.Load("p1")!.Elapsed.Should().Be(TimeSpan.FromSeconds(2));
     }
 
     [Fact]
@@ -123,10 +151,13 @@ public sealed class SessionSaveQueueTests : IDisposable
         _store.BlockWrites = false;
 
         var disposed = Task.Run(_queue.Dispose);
-        var releaser = Task.Delay(TimeSpan.FromMilliseconds(150)).ContinueWith(_ => _store.Release());
+        // Wait for the disposal entry log rather than a fixed delay: releasing earlier races the Dispose thread and
+        // the assertion passes on the pre-drain case, releasing later risks pushing past the exit timeout. The test
+        // should key on the observable moment Dispose entered its drain, not on how long the machine happens to take.
+        WaitForLog("Disposing the session save queue");
+        _store.Release();
 
         disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        releaser.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
         _store.MaxConcurrentWrites.Should().Be(1);
         _store.SavedElapsed.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
     }
@@ -160,6 +191,23 @@ public sealed class SessionSaveQueueTests : IDisposable
     }
 
     private static SessionSnapshot Snapshot(TimeSpan elapsed) => new([Marked()], [], [], elapsed, false);
+
+    /// <summary>
+    /// Polls the recording logger until a message containing <paramref name="needle"/> appears or the wait window
+    /// elapses. Fails the test rather than continuing on a missed signal, so a removed log line is caught here
+    /// instead of showing up as an ordering flake elsewhere.
+    /// </summary>
+    private void WaitForLog(string needle, int timeoutMilliseconds = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMilliseconds;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (_logger.Messages.Any(message => message.Contains(needle, StringComparison.Ordinal))) return;
+            Thread.Sleep(10);
+        }
+
+        Assert.Fail($"expected a log containing \"{needle}\" within {timeoutMilliseconds} ms");
+    }
 
     private static Finding Marked() => new()
     {

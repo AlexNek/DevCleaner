@@ -35,6 +35,14 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = string.Empty;
 
+    /// <summary>
+    /// The settings write the last Save started, or a completed task when nothing is pending. Closing the settings
+    /// dialog does not wait on persistence, but the caller that reloads the settings right after it does have to:
+    /// reading them before this write lands shows the values the user just changed as unchanged. Completion only —
+    /// a write that fails is reported by the Save command that ran it.
+    /// </summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
+
     /// <summary>Copies settings into the editable fields.</summary>
     public void Load(UserSettings settings)
     {
@@ -67,7 +75,14 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task SaveAsync()
+    private Task SaveAsync()
+    {
+        var write = SaveCoreAsync();
+        PendingSave = write.ContinueWith(static _ => { }, TaskScheduler.Default);
+        return write;
+    }
+
+    private async Task SaveCoreAsync()
     {
         if (!int.TryParse(AgeThresholdDaysText.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var age) || age < 0)
         {

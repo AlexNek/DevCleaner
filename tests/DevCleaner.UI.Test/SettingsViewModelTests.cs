@@ -72,10 +72,14 @@ public sealed class SettingsViewModelTests
         visibility.Templates.Single(item => item.TemplateId == "dotnet").IsVisible = false;
 
         var generalRun = general.SaveCommand.ExecuteAsync(null);
-        store.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        store.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the tab's write must be inside the gate");
 
         // Both buttons live in the same modal window, so the second save is issued while the first is off-thread.
         var visibilityRun = visibility.SaveCommand.ExecuteAsync(null);
+        // Chained-writer check: while the first save still owns the handler's ordered writer, the second cannot
+        // begin its own read. Without serialization the second reads the pre-change record here and its write
+        // silently drops the first's — a lost update the eventual value assertions would otherwise miss.
+        store.LoadCount.Should().Be(1, "the second save may not read while the first still owns the writer chain");
         store.Release.Set();
         await Task.WhenAll(generalRun, visibilityRun);
 
@@ -96,6 +100,7 @@ public sealed class SettingsViewModelTests
     {
         private readonly InMemorySettingsStore _inner = new();
         private int _held;
+        private int _loadCount;
 
         public UserSettings Settings
         {
@@ -105,6 +110,9 @@ public sealed class SettingsViewModelTests
 
         public int SaveCalls => _inner.SaveCalls;
 
+        /// <summary>How many reads have entered <see cref="Load"/>, including one currently parked in the gate.</summary>
+        public int LoadCount => Volatile.Read(ref _loadCount);
+
         public bool Armed { get; set; }
 
         public ManualResetEventSlim Entered { get; } = new(false);
@@ -113,13 +121,21 @@ public sealed class SettingsViewModelTests
 
         public UserSettings Load()
         {
+            Interlocked.Increment(ref _loadCount);
+            // Capture the record BEFORE pausing: the held caller has to see the store as it stood when the gate
+            // armed, not as it may have been re-written while it waited. Returning a fresh read after the pause
+            // would let the assertion "both changes survive" pass even if the writer never serialised them.
+            var captured = _inner.Load();
             if (Armed && Interlocked.Exchange(ref _held, 1) == 0)
             {
                 Entered.Set();
-                Release.Wait(TimeSpan.FromSeconds(5));
+                // Fail on a missed release rather than falling through with the pause silently skipped: a
+                // synchronization that never resolves is itself a test bug, and a passing assertion downstream
+                // would hide it.
+                Release.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the test must release the gate before its own window closes");
             }
 
-            return _inner.Load();
+            return captured;
         }
 
         public void Save(UserSettings settings) => _inner.Save(settings);

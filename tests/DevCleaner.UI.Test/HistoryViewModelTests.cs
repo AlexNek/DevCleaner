@@ -253,6 +253,117 @@ public sealed class HistoryViewModelTests
         exporter.Exports.Should().HaveCount(3);
     }
 
+    [Fact]
+    public async Task Selecting_a_run_twice_while_the_first_load_is_pending_appends_its_entries_once()
+    {
+        var inner = new InMemoryHistoryStore();
+        inner.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\a")), 200);
+        inner.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\b")), 200);
+        var store = new GatedHistoryStore(inner);
+        var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), new FakeDialogService());
+        await vm.RefreshCommand.ExecuteAsync(null);
+
+        // The row is selected, left for the other row, then selected again while its first read is still in flight.
+        // Both reads end up matching the current selection, so the earlier one is not stale by reference.
+        store.ArmRunLoads = true;
+        var row = vm.Runs[1];
+        vm.SelectedRun = row;
+        store.RunEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        var firstLoad = vm.PendingSelectionLoad;
+        vm.SelectedRun = vm.Runs[0];
+        var otherLoad = vm.PendingSelectionLoad;
+        vm.SelectedRun = row;
+        var newestLoad = vm.PendingSelectionLoad;
+        store.RunRelease.Set();
+        await Task.WhenAll(firstLoad, otherLoad, newestLoad);
+
+        vm.SelectedEntries.Should().ContainSingle()
+            .Which.CandidatePath.Should().Be(@"C:\test\root\a", "the superseded read must not append a second copy");
+    }
+
+    [Fact]
+    public async Task A_refresh_that_read_the_index_before_a_delete_does_not_put_the_deleted_run_back()
+    {
+        var inner = new InMemoryHistoryStore();
+        inner.AppendRun(Run("r1", new DateTime(2026, 1, 14, 10, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\a")), 200);
+        inner.AppendRun(Run("r2", new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc), "Work", Entry(CleanupDecision.Recycle, ActionOutcome.Recycled, @"C:\test\root\b")), 200);
+        var store = new GatedHistoryStore(inner);
+        var dialogs = new FakeDialogService { ConfirmResult = true };
+        var vm = new HistoryViewModel(new HistoryHandler(store, new FakeReportExporter()), dialogs);
+        await vm.RefreshCommand.ExecuteAsync(null);
+
+        // A refresh is left holding the index as it looked before the deletion, and lands after the delete's own
+        // refresh has already rebuilt the list.
+        store.ArmIndexLoads = true;
+        var staleRefresh = vm.RefreshCommand.ExecuteAsync(null);
+        store.IndexEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        await vm.DeleteSelectedRunCommand.ExecuteAsync(null);
+        vm.Runs.Select(run => run.Run.Id).Should().Equal("r1");
+
+        store.IndexRelease.Set();
+        await staleRefresh;
+
+        vm.Runs.Select(run => run.Run.Id).Should().Equal(new[] { "r1" }, "the stale index must not resurrect the deleted run");
+    }
+
+    /// <summary>
+    /// Wraps a history store and can hold the first armed index read or run read after it has taken its values from
+    /// the inner store, so a test controls when a read that is already stale gets to apply itself.
+    /// </summary>
+    private sealed class GatedHistoryStore : IHistoryStore
+    {
+        private readonly IHistoryStore _inner;
+        private int _heldIndex;
+        private int _heldRun;
+
+        public GatedHistoryStore(IHistoryStore inner)
+        {
+            _inner = inner;
+        }
+
+        public bool ArmIndexLoads { get; set; }
+
+        public bool ArmRunLoads { get; set; }
+
+        public ManualResetEventSlim IndexEntered { get; } = new(false);
+
+        public ManualResetEventSlim IndexRelease { get; } = new(false);
+
+        public ManualResetEventSlim RunEntered { get; } = new(false);
+
+        public ManualResetEventSlim RunRelease { get; } = new(false);
+
+        public void AppendRun(CleanupRunRecord run, int retentionRuns) => _inner.AppendRun(run, retentionRuns);
+
+        public IReadOnlyList<HistoryRunSummary> LoadIndex()
+        {
+            var loaded = _inner.LoadIndex();
+            if (ArmIndexLoads && Interlocked.Exchange(ref _heldIndex, 1) == 0)
+            {
+                IndexEntered.Set();
+                IndexRelease.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return loaded;
+        }
+
+        public CleanupRunRecord? LoadRun(string runId)
+        {
+            var loaded = _inner.LoadRun(runId);
+            if (ArmRunLoads && Interlocked.Exchange(ref _heldRun, 1) == 0)
+            {
+                RunEntered.Set();
+                RunRelease.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return loaded;
+        }
+
+        public void DeleteRun(string runId) => _inner.DeleteRun(runId);
+
+        public void Clear() => _inner.Clear();
+    }
+
     private static HistoryEntry Entry(
         CleanupDecision decision,
         ActionOutcome outcome,
