@@ -117,6 +117,16 @@ public sealed class UpdateService : IUpdateService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Update check failed");
+            // The updater never reached the feed, so no callback will report it: the check has to end in the same
+            // error result the empty-URL branch produces, or a manual check stays on "Checking for updates…".
+            // ex.Message keeps the convention the feed-error branch (OnCheckForUpdate) already uses.
+            LastCheck = new UpdateCheckResult(false, null, null, null)
+            {
+                ErrorMessage = ex.Message
+            };
+            UpdateCheckCompleted?.Invoke(
+                this,
+                new UpdateCheckCompletedEventArgs(LastCheck, reportErrors, isError: true));
         }
     }
 

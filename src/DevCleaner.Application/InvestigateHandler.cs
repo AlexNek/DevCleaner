@@ -84,16 +84,16 @@ public sealed class InvestigateHandler
         return _fileSystem.FindLargestFiles(PathText.Normalize(folderPath), maxResults, cancellationToken);
     }
 
-    /// <summary>Opens the containing folder in Explorer, selecting the item when possible.</summary>
-    public void OpenContainingFolder(string path)
+    /// <summary>Opens the containing folder in Explorer, selecting the item when possible; the result carries the reason when it could not.</summary>
+    public OperationResult OpenContainingFolder(string path)
     {
-        _shell.OpenContainingFolder(PathText.Normalize(path));
+        return _shell.OpenContainingFolder(PathText.Normalize(path));
     }
 
-    /// <summary>Opens a file with its associated application; the app holds no lock on the file.</summary>
-    public void OpenFile(string path)
+    /// <summary>Opens a file with its associated application; the app holds no lock on the file. The result carries the reason when it could not.</summary>
+    public OperationResult OpenFile(string path)
     {
-        _shell.OpenFile(PathText.Normalize(path));
+        return _shell.OpenFile(PathText.Normalize(path));
     }
 
     private FolderContentEntry BuildDirectoryEntry(DirectoryEntryInfo directory, CancellationToken cancellationToken)

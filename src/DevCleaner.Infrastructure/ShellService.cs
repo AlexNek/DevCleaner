@@ -12,86 +12,101 @@ namespace DevCleaner.Infrastructure;
 public sealed class ShellService : IShellService
 {
     private readonly ILogger<ShellService> _logger;
+    private readonly IShellProcessLauncher _launcher;
 
     public ShellService(ILogger<ShellService> logger)
+        : this(logger, new ShellProcessLauncher())
     {
-        _logger = logger;
     }
 
-    public void OpenContainingFolder(string path)
+    internal ShellService(ILogger<ShellService> logger, IShellProcessLauncher launcher)
+    {
+        _logger = logger;
+        _launcher = launcher;
+    }
+
+    public OperationResult OpenContainingFolder(string path)
     {
         var normalized = PathText.Normalize(path);
         try
         {
             if (File.Exists(normalized))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{normalized}\"")
+                _launcher.Launch(new ProcessStartInfo("explorer.exe", $"/select,\"{normalized}\"")
                 {
                     UseShellExecute = true,
                 });
-                return;
+                return OperationResult.Ok();
             }
 
             var folder = Directory.Exists(normalized) ? normalized : Path.GetDirectoryName(normalized) ?? normalized;
             if (Directory.Exists(folder))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"")
+                _launcher.Launch(new ProcessStartInfo("explorer.exe", $"\"{folder}\"")
                 {
                     UseShellExecute = true,
                 });
+                return OperationResult.Ok();
             }
+
+            return OperationResult.Fail($"Folder not found: {normalized}");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not open containing folder for {Path}", normalized);
+            return OperationResult.Fail(ex.Message);
         }
     }
 
-    public void OpenFile(string path)
+    public OperationResult OpenFile(string path)
     {
         var normalized = PathText.Normalize(path);
         if (!File.Exists(normalized))
         {
-            return;
+            return OperationResult.Fail($"File not found: {normalized}");
         }
 
         try
         {
-            Process.Start(new ProcessStartInfo(normalized)
+            _launcher.Launch(new ProcessStartInfo(normalized)
             {
                 UseShellExecute = true,
             });
+            return OperationResult.Ok();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not open file {Path}", normalized);
+            return OperationResult.Fail(ex.Message);
         }
     }
 
-    public void OpenUrl(string url)
+    public OperationResult OpenUrl(string url)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
-            return;
+            return OperationResult.Fail("No link was given.");
         }
 
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             _logger.LogWarning("Refused to open a non-web link: {Url}", url);
-            return;
+            return OperationResult.Fail("Only http and https links can be opened.");
         }
 
         try
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
+            _launcher.Launch(new ProcessStartInfo(uri.AbsoluteUri)
             {
                 UseShellExecute = true,
             });
+            return OperationResult.Ok();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not open link {Url}", uri.AbsoluteUri);
+            return OperationResult.Fail(ex.Message);
         }
     }
 }

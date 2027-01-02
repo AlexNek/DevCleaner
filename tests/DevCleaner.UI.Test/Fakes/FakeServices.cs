@@ -68,30 +68,30 @@ public sealed class FakeShellService : IShellService
 
     public string? FailureMessage { get; set; }
 
-    public void OpenContainingFolder(string path)
+    public OperationResult OpenContainingFolder(string path)
     {
-        ThrowIfConfigured();
-        OpenedContainers.Add(path);
+        return FailOrRecord(OpenedContainers, path);
     }
 
-    public void OpenFile(string path)
+    public OperationResult OpenFile(string path)
     {
-        ThrowIfConfigured();
-        OpenedFiles.Add(path);
+        return FailOrRecord(OpenedFiles, path);
     }
 
-    public void OpenUrl(string url)
+    public OperationResult OpenUrl(string url)
     {
-        ThrowIfConfigured();
-        OpenedUrls.Add(url);
+        return FailOrRecord(OpenedUrls, url);
     }
 
-    private void ThrowIfConfigured()
+    private OperationResult FailOrRecord(List<string> opened, string target)
     {
         if (FailureMessage is not null)
         {
-            throw new InvalidOperationException(FailureMessage);
+            return OperationResult.Fail(FailureMessage);
         }
+
+        opened.Add(target);
+        return OperationResult.Ok();
     }
 }
 

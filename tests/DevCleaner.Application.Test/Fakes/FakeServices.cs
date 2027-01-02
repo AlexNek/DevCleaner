@@ -70,11 +70,23 @@ public sealed class FakeShellService : IShellService
 
     public List<string> OpenedUrls { get; } = [];
 
-    public void OpenContainingFolder(string path) => OpenedContainers.Add(path);
+    public OperationResult OpenContainingFolder(string path)
+    {
+        OpenedContainers.Add(path);
+        return OperationResult.Ok();
+    }
 
-    public void OpenFile(string path) => OpenedFiles.Add(path);
+    public OperationResult OpenFile(string path)
+    {
+        OpenedFiles.Add(path);
+        return OperationResult.Ok();
+    }
 
-    public void OpenUrl(string url) => OpenedUrls.Add(url);
+    public OperationResult OpenUrl(string url)
+    {
+        OpenedUrls.Add(url);
+        return OperationResult.Ok();
+    }
 }
 
 public sealed class FakeReportExporter : IReportExporter

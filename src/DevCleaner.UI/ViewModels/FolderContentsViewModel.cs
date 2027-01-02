@@ -140,15 +140,12 @@ public sealed partial class FolderContentsViewModel : ObservableObject
         RunShell(() => _handler.OpenContainingFolder(target), "Could not open folder");
     }
 
-    private void RunShell(Action action, string failurePrefix)
+    private void RunShell(Func<OperationResult> open, string failurePrefix)
     {
-        try
+        var result = open();
+        if (!result.Success)
         {
-            action();
-        }
-        catch (Exception ex)
-        {
-            EntriesStatus = $"{failurePrefix}: {ex.Message}";
+            EntriesStatus = $"{failurePrefix}: {result.Error}";
         }
     }
 
