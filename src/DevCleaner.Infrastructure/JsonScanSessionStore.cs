@@ -6,7 +6,8 @@ namespace DevCleaner.Infrastructure;
 
 /// <summary>
 /// Discovery session storage: one JSON file per profile in the current session directory
-/// (the directory is resolved on every call so a changed setting takes effect immediately).
+/// (the directory provider is queried per call so a changed setting takes effect immediately;
+/// it is expected to be cheap — the composition root serves it from a cached settings store).
 /// A missing or unreadable file is no session; I/O errors are logged, never thrown.
 /// </summary>
 public sealed class JsonScanSessionStore : IScanSessionStore

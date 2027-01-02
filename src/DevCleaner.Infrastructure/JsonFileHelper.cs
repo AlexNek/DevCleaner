@@ -63,15 +63,42 @@ internal static class JsonFileHelper
 
             var options = compact ? CompactWriteOptions : WriteOptions;
             var json = JsonSerializer.Serialize(value, options);
-            var tempPath = filePath + ".tmp";
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, filePath, overwrite: true);
+            // One staging file per write, not one per target: two writers of the same path — the session queue's
+            // consumer and its exit flush, or two instances over one data directory — would otherwise collide on the
+            // shared name, and the loser's write is dropped here with nothing but a warning.
+            var tempPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, filePath, overwrite: true);
+            }
+            finally
+            {
+                DeleteStagingFile(tempPath);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             logger.LogWarning(ex, "Could not write JSON file {FilePath}", filePath);
             return false;
+        }
+    }
+
+    /// <summary>Removes the staging file a failed move left behind; a moved file is already gone, so this is silent.</summary>
+    private static void DeleteStagingFile(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+        catch (IOException)
+        {
+            // Inert: the next write stages under its own name, so a leftover never blocks another writer.
         }
     }
 

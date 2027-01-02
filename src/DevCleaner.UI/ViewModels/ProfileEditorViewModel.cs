@@ -18,10 +18,20 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     private readonly ProfileCatalog _catalog;
     private readonly ProfileRootOps _rootOps;
 
-    public ProfileEditorViewModel(ProfileHandler profileHandler, RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
+    /// <summary>
+    /// How many times the modal editor has been opened. A save captured the count when its dialog started, so the
+    /// completion can tell whether the dialog it was clicked in is still the current one (pass 17).
+    /// </summary>
+    private int _editorSessions;
+
+    public ProfileEditorViewModel(
+        ProfileHandler profileHandler,
+        RuleAuthoringHandler ruleAuthoring,
+        IDialogService dialogs,
+        ISessionSaveQueue sessionSaveQueue)
     {
         _dialogs = dialogs;
-        _catalog = new ProfileCatalog(this, profileHandler, ruleAuthoring, dialogs);
+        _catalog = new ProfileCatalog(this, profileHandler, ruleAuthoring, dialogs, sessionSaveQueue);
         _rootOps = new ProfileRootOps(this, dialogs);
         Fields.AgeThresholdChanged += () => AgeThresholdChanged?.Invoke();
     }
@@ -35,6 +45,15 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     /// <summary>Raised after the dialog save persists the profile so the editor window can close.</summary>
     public event Action? CloseRequested;
 
+    /// <summary>
+    /// Set by the profile-sync coordinator: returns the off-thread work its active-profile handler started, so a
+    /// profile change raised from the catalog's async chain is folded into <see cref="PendingProfileSync"/>.
+    /// </summary>
+    internal Func<Task>? PendingProfileSyncObserver { get; set; }
+
+    /// <summary>The in-flight profile load, selection-change or command persistence; completed when idle.</summary>
+    public Task PendingProfileSync => _catalog.PendingProfileSync;
+
     /// <summary>Editable fields of the selected profile.</summary>
     public ProfileFieldsViewModel Fields { get; } = new();
 
@@ -45,8 +64,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
 
     partial void OnSelectedProfileChanged(Profile? value) => _catalog.HandleSelectedProfileChanged(value);
 
-    /// <summary>Loads templates, rules and profiles and selects the last active profile.</summary>
-    public void Initialize(UserSettings settings) => _catalog.Initialize(settings);
+    /// <summary>Loads templates, rules and profiles off the UI thread and selects the last active profile.</summary>
+    public Task InitializeAsync(UserSettings settings) => _catalog.InitializeAsync(settings);
 
     /// <summary>Applies preloaded templates, rules and profiles and selects the last active profile.</summary>
     public void Initialize(
@@ -55,8 +74,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         IReadOnlyList<CustomRule> customRules,
         IReadOnlyList<Profile> profiles) => _catalog.Initialize(settings, templates, customRules, profiles);
 
-    /// <summary>Reloads templates and custom rules after the settings window changed them.</summary>
-    public void RefreshRules() => _catalog.RefreshRules();
+    /// <summary>Reloads templates and custom rules off the UI thread after the settings window changed them.</summary>
+    public Task RefreshRulesAsync() => _catalog.RefreshRulesAsync();
 
     /// <summary>Builds the profile from the current editor fields, or null when none is selected.</summary>
     public Profile? CurrentProfile() => _catalog.CurrentProfile();
@@ -64,8 +83,12 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     /// <summary>Parses the age threshold in days; null means use the settings default.</summary>
     public int? ParseAgeThresholdDays() => Fields.ParseAgeThresholdDays();
 
-    /// <summary>Persists the current profile and returns the saved record.</summary>
-    public Profile? SaveCurrent() => _catalog.SaveCurrent();
+    /// <summary>Persists the current profile off the UI thread and returns the saved record.</summary>
+    public Task<Profile?> SaveCurrentAsync() => _catalog.SaveCurrentAsync();
+
+    /// <summary>Queues a sidebar root mutation together with the profile save that persists it.</summary>
+    internal Task MutateRootsAndSaveAsync(string profileId, Func<(bool Changed, string? Message)> mutate)
+        => _catalog.MutateRootsAndSaveAsync(profileId, mutate);
 
     /// <summary>Adopts a profile persisted by another workflow (for example an added exclusion).</summary>
     public void ApplyExternalProfile(Profile profile) => _catalog.ApplyExternalProfile(profile);
@@ -73,10 +96,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     internal void RaiseActiveProfileChanged(Profile? profile) => ActiveProfileChanged?.Invoke(profile);
 
     [RelayCommand]
-    private void AddRoot() => _rootOps.AddRoot();
+    private async Task AddRootAsync() => await _rootOps.AddRootAsync().ConfigureAwait(true);
 
     [RelayCommand]
-    private void RemoveRoot(RootItemViewModel? root) => _rootOps.RemoveRoot(root);
+    private async Task RemoveRootAsync(RootItemViewModel? root) => await _rootOps.RemoveRootAsync(root).ConfigureAwait(true);
 
     [RelayCommand]
     private void BrowseArchive() => _rootOps.BrowseArchive();
@@ -90,21 +113,33 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
             return;
         }
 
+        // A switch still running loads its profile's fields over whatever is on screen, so opening the dialog now
+        // would show the outgoing profile and then have the incoming one written under the user's cursor.
+        if (_catalog.IsSwitchingProfile)
+        {
+            Fields.StatusMessage = "Waiting for the profile switch to finish; try again.";
+            return;
+        }
+
+        _editorSessions++;
         _dialogs.ShowProfileEditor(this);
     }
 
     [RelayCommand]
-    private void SaveProfile()
+    private async Task SaveProfileAsync()
     {
-        if (_catalog.SaveCurrent() is not null)
-        {
-            CloseRequested?.Invoke();
-        }
+        // The dialog this click came from, and whether the write ended up covering everything on screen. A newer
+        // dialog has to be left alone, and a save that the user typed over has to stay open so the unsaved text
+        // remains visible instead of disappearing behind a closed window (refactors/05 review pass 17).
+        var session = _editorSessions;
+        if (await _catalog.SaveCurrentAsync().ConfigureAwait(true) is null) return;
+        if (session != _editorSessions || _catalog.LastWriteWasSuperseded) return;
+        CloseRequested?.Invoke();
     }
 
     [RelayCommand]
-    private void NewProfile() => _catalog.NewProfile();
+    private Task NewProfileAsync() => _catalog.NewProfileAsync();
 
     [RelayCommand]
-    private void DeleteProfile() => _catalog.DeleteProfile();
+    private Task DeleteProfileAsync() => _catalog.DeleteProfileAsync();
 }

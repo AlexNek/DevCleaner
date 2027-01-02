@@ -104,6 +104,26 @@ public sealed class JsonScanSessionStoreTests
     }
 
     [Fact]
+    public void Save_writes_even_when_another_writer_holds_the_staging_file()
+    {
+        using var temp = new TempDirectory();
+        var directory = temp.Combine("sessions");
+        Directory.CreateDirectory(directory);
+        var store = new JsonScanSessionStore(() => directory, NullLogger.Instance);
+        var sharedStaging = Path.Combine(directory, "p1.json.tmp");
+        // A second writer of the same target — the save queue's consumer beside its exit flush, or another instance
+        // over the same data directory — holds the staging file this write would previously have used, exclusively.
+        using (new FileStream(sharedStaging, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            store.Save(Session("p1"));
+        }
+
+        store.Load("p1")!.Findings.Should().ContainSingle().Which.Decision.Should().Be(CleanupDecision.Recycle);
+        File.Delete(sharedStaging);
+        Directory.EnumerateFiles(directory, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
     public void Save_rejects_null_session_and_ignores_blank_profile_id()
     {
         using var temp = new TempDirectory();

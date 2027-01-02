@@ -25,12 +25,21 @@ public sealed class SettingsViewModel
 
     public CustomRuleEditorViewModel CustomRules { get; }
 
+    /// <summary>
+    /// The settings writes any tab has started and that has not reached the store yet — the general and visibility
+    /// saves and the template/custom-rule editors' save and delete chains. Closing the dialog does not wait for
+    /// them, so whoever reloads the settings afterwards joins them first — otherwise the reload reads the record
+    /// as it looked before the change and the app goes back to the old values.
+    /// </summary>
+    public Task PendingPersistence => Task.WhenAll(
+        General.PendingSave, Visibility.PendingSave, Templates.PendingSave, CustomRules.PendingSave);
+
     /// <summary>Loads settings, built-in template visibility, templates and custom rules into the editors.</summary>
-    public void Load(UserSettings settings)
+    public async Task LoadAsync(UserSettings settings)
     {
         General.Load(settings);
-        Visibility.Load(settings);
-        Templates.Load();
-        CustomRules.Load();
+        await Visibility.LoadAsync(settings).ConfigureAwait(true);
+        await Templates.LoadAsync().ConfigureAwait(true);
+        await CustomRules.LoadAsync().ConfigureAwait(true);
     }
 }

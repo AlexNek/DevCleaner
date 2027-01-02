@@ -32,54 +32,81 @@ public sealed class ScanRunCoordinator(
 
     public async Task RunAsync()
     {
-        if (_context.IsBusy) return;
-        var profile = profileEditor.SaveCurrent();
-        if (profile is null)
-        {
-            progress.StatusText = "Select or create a profile before scanning.";
-            return;
-        }
+        if (_context.IsBusy || _context.IsClosing) return;
 
-        if (profile.Roots.Count == 0)
-        {
-            progress.StatusText = "Add at least one root folder to the profile before scanning.";
-            return;
-        }
-
-        StartRun(profile);
-        var token = _scanCancellation!.Token;
+        // Reserve the run before the first off-thread step. The scan and the cleanup guard each other only through
+        // IsBusy, and SaveCurrentAsync yields, so leaving the flag unset during the profile save would let a
+        // cleanup start against the findings and the session this scan is about to reset.
+        _context.IsScanning = true;
+        _scanCancellation = new CancellationTokenSource();
+        var scanStarted = false;
         try
         {
-            await RunScanAsync(profile, token).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            progress.StatusText = "Scan cancelled.";
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Scan failed");
-            progress.StatusText = $"Scan failed: {ex.Message}";
-            dialogs.ShowMessage("Scan failed", ex.Message);
+            var profile = await profileEditor.SaveCurrentAsync().ConfigureAwait(true);
+            if (profile is null)
+            {
+                progress.StatusText = "Select or create a profile before scanning.";
+                return;
+            }
+
+            if (profile.Roots.Count == 0)
+            {
+                progress.StatusText = "Add at least one root folder to the profile before scanning.";
+                return;
+            }
+
+            if (_context.IsClosing)
+            {
+                // The close began while this scan's profile save was still in flight; starting a session now would
+                // queue snapshots the window's final flush has no reason to wait for.
+                return;
+            }
+
+            await StartRunAsync(profile).ConfigureAwait(true);
+            scanStarted = true;
+            var token = _scanCancellation!.Token;
+            try
+            {
+                await RunScanAsync(profile, token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                progress.StatusText = "Scan cancelled.";
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Scan failed");
+                progress.StatusText = $"Scan failed: {ex.Message}";
+                dialogs.ShowMessage("Scan failed", ex.Message);
+            }
         }
         finally
         {
-            progress.EndScan();
-            _context.IsScanning = false;
-            _scanCancellation?.Dispose();
-            _scanCancellation = null;
+            // The reservation, the cancellation and (once BeginScan ran) the progress state must come back on
+            // every exit — including a fault out of the profile save or the session reset, where the scan body
+            // itself never gets a chance to release them.
+            if (scanStarted) progress.EndScan();
+            ReleaseReservedRun();
         }
     }
 
-    private void StartRun(Profile profile)
+    private async Task StartRunAsync(Profile profile)
     {
+        // The run slot and the cancellation were taken by RunAsync before its first await, so a cancel request
+        // made while the session is being reset still reaches the scan.
         warnings.Clear();
         cleanup.ClearPausedForLater();
         findings.SetFindings([]);
-        session.BeginSessionFor(profile);
-        _context.IsScanning = true;
+        await session.BeginSessionForAsync(profile).ConfigureAwait(true);
         progress.BeginScan();
-        _scanCancellation = new CancellationTokenSource();
+    }
+
+    /// <summary>Releases the bound scanning flag and the cancellation the reserved run was started with.</summary>
+    private void ReleaseReservedRun()
+    {
+        _context.IsScanning = false;
+        _scanCancellation?.Dispose();
+        _scanCancellation = null;
     }
 
     private async Task RunScanAsync(Profile profile, CancellationToken token)

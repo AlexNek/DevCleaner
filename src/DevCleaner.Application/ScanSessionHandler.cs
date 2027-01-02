@@ -18,6 +18,9 @@ public sealed class ScanSessionHandler
         _clock = clock;
     }
 
+    /// <summary>Loads and maps the saved session off the calling thread; null when none exists.</summary>
+    public Task<RestoredScanSession?> LoadAsync(string profileId) => Task.Run(() => Load(profileId));
+
     /// <summary>Loads and maps the saved session for a profile, or null when none exists.</summary>
     public RestoredScanSession? Load(string profileId)
     {
@@ -102,8 +105,28 @@ public sealed class ScanSessionHandler
         });
     }
 
+    /// <summary>
+    /// Saves the session for the profile off the calling thread; an empty finding list removes any saved session.
+    /// </summary>
+    public Task SaveAsync(
+        string profileId,
+        IReadOnlyList<Finding> findings,
+        IReadOnlyList<RootWarning> rootWarnings,
+        IReadOnlyList<string> warnings,
+        TimeSpan elapsed,
+        bool cleanupPausedForLater = false)
+    {
+        ArgumentNullException.ThrowIfNull(findings);
+        ArgumentNullException.ThrowIfNull(rootWarnings);
+        ArgumentNullException.ThrowIfNull(warnings);
+        return Task.Run(() => Save(profileId, findings, rootWarnings, warnings, elapsed, cleanupPausedForLater));
+    }
+
+    /// <summary>Deletes the saved session for the profile off the calling thread.</summary>
+    public Task DeleteAsync(string profileId) => Task.Run(() => Delete(profileId));
+
     /// <summary>Deletes the saved session for the profile.</summary>
-    public void Delete(string profileId)
+    private void Delete(string profileId)
     {
         if (!string.IsNullOrWhiteSpace(profileId))
         {

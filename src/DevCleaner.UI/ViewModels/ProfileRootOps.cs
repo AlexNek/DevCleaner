@@ -9,22 +9,34 @@ namespace DevCleaner.UI.ViewModels;
 /// </summary>
 public sealed class ProfileRootOps(ProfileEditorViewModel owner, IDialogService dialogs)
 {
-    public void AddRoot()
+    public async Task AddRootAsync()
     {
         var picked = dialogs.PickFolder();
-        if (picked is not null && owner.Fields.AddRootPath(picked))
+        if (picked is null) return;
+
+        // Capture the profile this click belongs to and queue the mutation together with its persistence, so a
+        // transition that starts while the write is held cannot reload the fields onto a different profile and
+        // drop the addition.
+        var profileId = owner.CurrentProfile()?.Id;
+        if (profileId is null) return;
+        await owner.MutateRootsAndSaveAsync(profileId, () =>
         {
-            SaveRootChange();
-        }
+            if (!owner.Fields.AddRootPath(picked)) return (false, null);
+            return (true, owner.Fields.StatusMessage);
+        }).ConfigureAwait(true);
     }
 
-    public void RemoveRoot(RootItemViewModel? root)
+    public async Task RemoveRootAsync(RootItemViewModel? root)
     {
-        if (root is not null && owner.Fields.Roots.Remove(root))
+        if (root is null) return;
+
+        var profileId = owner.CurrentProfile()?.Id;
+        if (profileId is null) return;
+        await owner.MutateRootsAndSaveAsync(profileId, () =>
         {
-            owner.Fields.StatusMessage = $"Removed root '{root.Path}' from the profile.";
-            SaveRootChange();
-        }
+            if (!owner.Fields.Roots.Remove(root)) return (false, null);
+            return (true, $"Removed root '{root.Path}' from the profile.");
+        }).ConfigureAwait(true);
     }
 
     public void BrowseArchive()
@@ -33,16 +45,6 @@ public sealed class ProfileRootOps(ProfileEditorViewModel owner, IDialogService 
         if (picked is not null)
         {
             owner.Fields.ArchiveDirectory = picked;
-        }
-    }
-
-    /// <summary>Persists a root change made directly in the sidebar while keeping its status message.</summary>
-    private void SaveRootChange()
-    {
-        var message = owner.Fields.StatusMessage;
-        if (owner.SaveCurrent() is not null)
-        {
-            owner.Fields.StatusMessage = message;
         }
     }
 }

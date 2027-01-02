@@ -142,9 +142,11 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IProfileStore>(provider => new JsonProfileStore(
             paths.ProfilesDirectory,
             provider.GetRequiredService<ILoggerFactory>().CreateLogger("Profiles")));
-        services.AddSingleton<ISettingsStore>(provider => new JsonSettingsStore(
+        // Cached so that the session/index stores, which resolve their directory from settings on every
+        // call, do not pay a file read per operation (refactors/05 D4).
+        services.AddSingleton<ISettingsStore>(provider => new CachingSettingsStore(new JsonSettingsStore(
             paths.SettingsFilePath,
-            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Settings")));
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Settings"))));
         services.AddSingleton<IHistoryStore>(provider => new JsonHistoryStore(
             paths.HistoryDirectory,
             provider.GetRequiredService<ILoggerFactory>().CreateLogger("History")));
@@ -189,6 +191,9 @@ public partial class App : System.Windows.Application
     private static void RegisterUserInterface(IServiceCollection services)
     {
         services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<ISessionSaveQueue>(provider => new SessionSaveQueue(
+            provider.GetRequiredService<ScanSessionHandler>(),
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("SessionSaveQueue")));
         services.AddSingleton<MainViewModel>(provider => CreateMainViewModel(
             provider.GetRequiredService<SettingsHandler>(),
             provider.GetRequiredService<ScanWorkflowHandler>(),
@@ -199,6 +204,7 @@ public partial class App : System.Windows.Application
             provider.GetRequiredService<ProfileHandler>(),
             provider.GetRequiredService<RuleAuthoringHandler>(),
             provider.GetRequiredService<ScanSessionHandler>(),
+            provider.GetRequiredService<ISessionSaveQueue>(),
             provider.GetRequiredService<IUpdateService>(),
             provider.GetRequiredService<IShellService>(),
             provider.GetRequiredService<IDialogService>(),
@@ -222,6 +228,7 @@ public partial class App : System.Windows.Application
         ProfileHandler profileHandler,
         RuleAuthoringHandler ruleAuthoring,
         ScanSessionHandler sessionHandler,
+        ISessionSaveQueue sessionSaveQueue,
         IUpdateService updateService,
         IShellService shellService,
         IDialogService dialogs,
@@ -229,12 +236,12 @@ public partial class App : System.Windows.Application
     {
         var progress = new OperationProgressViewModel();
         var warnings = new ScanWarningsViewModel();
-        var profileEditor = new ProfileEditorViewModel(profileHandler, ruleAuthoring, dialogs);
+        var profileEditor = new ProfileEditorViewModel(profileHandler, ruleAuthoring, dialogs, sessionSaveQueue);
         var findings = CreateFindings(investigateHandler, dialogs, decideHandler, profileEditor, progress);
         var history = new HistoryViewModel(historyHandler, dialogs);
         var settingsViewModel = CreateSettingsViewModel(settingsHandler, ruleAuthoring, dialogs);
         var session = new SessionRestoreCoordinator(
-            settingsHandler, sessionHandler, profileEditor, findings, warnings, history, progress, settingsViewModel, dialogs);
+            settingsHandler, sessionHandler, sessionSaveQueue, profileEditor, findings, warnings, history, progress, settingsViewModel, dialogs);
         var cleanup = new CleanupRunCoordinator(cleanupHandler, session, profileEditor, findings, history, progress, dialogs, logger);
         var scan = new ScanRunCoordinator(scanWorkflow, session, cleanup, profileEditor, findings, warnings, progress, dialogs, logger);
         var profileSync = new ProfileSyncCoordinator(session, cleanup, findings, profileEditor, progress);

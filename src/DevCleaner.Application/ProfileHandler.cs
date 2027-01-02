@@ -27,6 +27,9 @@ public sealed class ProfileHandler
         return _profileStore.LoadProfiles();
     }
 
+    /// <summary>Loads all saved profiles off the calling thread.</summary>
+    public Task<IReadOnlyList<Profile>> LoadProfilesAsync() => Task.Run(LoadProfiles);
+
     /// <summary>Creates a new unsaved profile with a fresh identifier and safe defaults.</summary>
     public static Profile CreateProfile(string name)
     {
@@ -45,8 +48,18 @@ public sealed class ProfileHandler
         _profileStore.SaveProfile(profile);
     }
 
+    /// <summary>Persists a profile off the calling thread.</summary>
+    public Task SaveProfileAsync(Profile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return Task.Run(() => SaveProfile(profile));
+    }
+
+    /// <summary>Deletes a profile by identifier off the calling thread, together with its saved discovery session and index.</summary>
+    public Task DeleteProfileAsync(string profileId) => Task.Run(() => DeleteProfile(profileId));
+
     /// <summary>Deletes a profile by identifier together with its saved discovery session and index.</summary>
-    public void DeleteProfile(string profileId)
+    private void DeleteProfile(string profileId)
     {
         _profileStore.DeleteProfile(profileId);
         _sessionStore?.Delete(profileId);

@@ -17,6 +17,16 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private bool _loading;
 
+    /// <summary>The save/delete chain queued last; the next one waits for it, so writes cannot commit in reverse order.</summary>
+    private Task _operations = Task.CompletedTask;
+
+    /// <summary>
+    /// Templates whose confirmed deletion is queued or still writing. The chain runs a save clicked after that
+    /// delete behind it, and that write would put the deleted template back on disk and in the list — so such a
+    /// save is refused at the click instead (refactors/05 review pass 17).
+    /// </summary>
+    private readonly HashSet<string> _pendingDeletions = new(StringComparer.OrdinalIgnoreCase);
+
     public TemplateEditorViewModel(RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
     {
         _ruleAuthoring = ruleAuthoring;
@@ -24,6 +34,9 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     public ObservableCollection<TemplateListItemViewModel> Templates { get; } = [];
+
+    /// <summary>The save or delete started last, including its persistence and list update; completed when idle.</summary>
+    public Task PendingSave { get; private set; } = Task.CompletedTask;
 
     public IReadOnlyList<ScopeOption> ScopeOptions => ScopeOption.All;
 
@@ -60,15 +73,16 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
         LoadFields(value?.Template);
     }
 
-    /// <summary>Reloads templates from the rule store and selects the first one.</summary>
-    public void Load()
+    /// <summary>Reloads templates from the rule store off the calling thread and selects the first one.</summary>
+    public async Task LoadAsync()
     {
         var selectedId = SelectedTemplate?.Template.Id;
+        var templates = await _ruleAuthoring.LoadTemplatesAsync().ConfigureAwait(true);
         _loading = true;
         try
         {
             Templates.Clear();
-            foreach (var template in _ruleAuthoring.LoadTemplates())
+            foreach (var template in templates)
             {
                 Templates.Add(new TemplateListItemViewModel(template));
             }
@@ -114,77 +128,181 @@ public sealed partial class TemplateEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SaveTemplate()
+    private Task SaveTemplateAsync()
     {
+        // The row, its read-only guard and the draft are taken at request time: a save queued behind another write
+        // must persist the template the user was looking at when they clicked, not whatever row or draft the
+        // editor has since moved to.
         var selected = SelectedTemplate;
         if (selected is null)
         {
             StatusMessage = "Select a template to save.";
-            return;
+            return Task.CompletedTask;
         }
 
         if (selected.Template.IsBuiltIn)
         {
             StatusMessage = "Built-in templates are read-only; duplicate it into a user template first.";
-            return;
+            return Task.CompletedTask;
         }
 
-        var template = CurrentDraft().ApplyTo(selected.Template);
-        var result = _ruleAuthoring.SaveTemplate(template);
+        if (_pendingDeletions.Contains(selected.Template.Id))
+        {
+            StatusMessage = $"Template '{selected.Template.Name}' is being deleted; its save was not applied.";
+            return Task.CompletedTask;
+        }
+
+        var draft = CurrentDraft();
+        return QueueOperation(() => SaveTemplateCoreAsync(selected, draft));
+    }
+
+    private async Task SaveTemplateCoreAsync(TemplateListItemViewModel selected, TemplateDraft draft)
+    {
+        var template = draft.ApplyTo(selected.Template);
+        var result = await _ruleAuthoring.SaveTemplateAsync(template).ConfigureAwait(true);
         if (!result.Saved)
         {
             StatusMessage = string.Join(" ", result.Errors);
             return;
         }
 
-        ReplaceAndSelect(new TemplateListItemViewModel(template));
+        // The write ran without the UI waiting on it, so the editor may have moved on: the user can be on another
+        // row, or have typed further into this one. The row still has to take the record that reached the store, but
+        // the selection may not be stolen and the fields may not be reloaded over a newer draft.
+        var stillSelected = ReferenceEquals(SelectedTemplate, selected);
+        ReplaceAndSelect(
+            new TemplateListItemViewModel(template),
+            keepSelection: stillSelected,
+            reloadFields: stillSelected && draft.Equals(CurrentDraft()));
         StatusMessage = $"Saved template '{template.Name}'.";
     }
 
     [RelayCommand]
-    private void DeleteTemplate()
+    private Task DeleteTemplateAsync()
     {
+        // The row and the confirmation are taken at request time, as before: the dialog runs a nested message
+        // frame, and asking inside the queued body would prompt after earlier writes had already moved things on.
         var selected = SelectedTemplate;
         if (selected is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (selected.Template.IsBuiltIn)
         {
             StatusMessage = "Built-in templates cannot be deleted.";
-            return;
+            return Task.CompletedTask;
         }
 
         var target = selected.Template;
         if (!_dialogs.Confirm("Delete template", $"Delete user template '{target.Name}'? Roots referencing it lose the rule."))
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        _ruleAuthoring.DeleteUserTemplate(target.Id);
+        return QueueOperation(() => DeleteTemplateCoreAsync(target));
+    }
+
+    private async Task DeleteTemplateCoreAsync(CleanupTemplate target)
+    {
+        // Registered here rather than with the confirmation so the refusal window is exactly the delete's own
+        // work: if that work fails, the template is still listed and a later save of it is legitimate again.
+        _pendingDeletions.Add(target.Id);
+        try
+        {
+            await _ruleAuthoring.DeleteUserTemplateAsync(target.Id).ConfigureAwait(true);
+        }
+        finally
+        {
+            _pendingDeletions.Remove(target.Id);
+        }
+
+        // Removed by the id that was deleted rather than by the row captured above: a save queued ahead of the
+        // delete replaced that row with a new list item, so the captured object was no longer in the list while
+        // the template it named still was. The selection only moves when it was still sitting on the deleted row —
+        // otherwise the completion would drop the user off the template they had gone on to.
+        var selectionWasOnTarget = SelectedTemplate is null
+            || string.Equals(SelectedTemplate.Template.Id, target.Id, StringComparison.OrdinalIgnoreCase);
         _loading = true;
         try
         {
-            Templates.Remove(selected);
-            SelectedTemplate = Templates.FirstOrDefault();
+            for (var i = Templates.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(Templates[i].Template.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    Templates.RemoveAt(i);
+                }
+            }
+
+            if (selectionWasOnTarget)
+            {
+                SelectedTemplate = Templates.FirstOrDefault();
+            }
         }
         finally
         {
             _loading = false;
         }
 
-        LoadFields(SelectedTemplate?.Template);
+        if (selectionWasOnTarget)
+        {
+            LoadFields(SelectedTemplate?.Template);
+        }
+
         StatusMessage = $"Deleted template '{target.Name}'.";
     }
 
-    private void ReplaceAndSelect(TemplateListItemViewModel item) => EditorCollection.ReplaceAndSelect(
+    /// <summary>
+    /// Queues a save or delete behind the one already running, including its persistence and list update, so a
+    /// held save completing after a delete cannot commit in reverse order and put the deleted row back.
+    /// </summary>
+    private Task QueueOperation(Func<Task> operation)
+    {
+        var queued = RunQueuedAsync(operation, _operations);
+        _operations = queued;
+        PendingSave = queued;
+        return queued;
+    }
+
+    private static async Task RunQueuedAsync(Func<Task> operation, Task previous)
+    {
+        if (!previous.IsCompleted)
+        {
+            try
+            {
+                await previous.ConfigureAwait(true);
+            }
+            catch
+            {
+                // A write that faulted must not strand the operations queued behind it.
+            }
+        }
+
+        await operation().ConfigureAwait(true);
+    }
+
+    private void ReplaceAndSelect(
+        TemplateListItemViewModel item,
+        bool keepSelection = true,
+        bool reloadFields = true) => EditorCollection.ReplaceAndSelect(
         Templates,
         item,
         entry => entry.Template.Id,
         value => _loading = value,
-        entry => SelectedTemplate = entry,
-        entry => LoadFields(entry.Template));
+        entry =>
+        {
+            if (keepSelection)
+            {
+                SelectedTemplate = entry;
+            }
+        },
+        entry =>
+        {
+            if (reloadFields)
+            {
+                LoadFields(entry.Template);
+            }
+        });
 
     private void LoadFields(CleanupTemplate? template)
     {
