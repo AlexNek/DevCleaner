@@ -223,6 +223,35 @@ public sealed class JsonHistoryStoreTests
     }
 
     [Fact]
+    public void An_index_read_waits_for_the_delete_that_is_rewriting_the_index()
+    {
+        using var temp = new TempDirectory();
+        var directory = temp.Combine("history");
+        var gate = new GatedWarningLogger("Could not delete history run file for");
+        var store = new JsonHistoryStore(directory, gate);
+        store.AppendRun(Run("run-1", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+        store.AppendRun(Run("run-2", new DateTime(2025, 2, 1, 0, 0, 0, DateTimeKind.Utc)), 10);
+
+        // The delete has read the index and stopped on the run file held open here, before its filtered index is
+        // written. A read taken beside that write holds index.json for reading only, which refuses the delete
+        // access the atomic replacement needs: the write fails, is dropped, and the deleted row stays listed.
+        using (new FileStream(Path.Combine(directory, "run-1.jsonl"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var held = Task.Run(() => store.DeleteRun("run-1"));
+            gate.WaitForHold(TimeSpan.FromSeconds(10)).Should().BeTrue("because the delete must reach its failed file removal");
+
+            var read = Task.Run(store.LoadIndex);
+            read.Wait(TimeSpan.FromMilliseconds(250)).Should().BeFalse("because a read may not overlap the index write in flight");
+
+            gate.Release();
+            held.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            read.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("the read that waited lands once the write it deferred to is done");
+            read.Result.Select(summary => summary.Id).Should().Equal(new[] { "run-2" },
+                "because a read that overlapped the delete returned the list as it looked before it");
+        }
+    }
+
+    [Fact]
     public void Clear_history_waits_for_an_in_flight_delete_instead_of_racing_its_index_write()
     {
         using var temp = new TempDirectory();

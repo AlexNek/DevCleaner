@@ -180,6 +180,27 @@ public sealed partial class ProfileFieldsViewModel : ObservableObject
             : null;
     }
 
+    /// <summary>
+    /// Everything the user can edit here, flattened into one comparable string. A caller takes the stamp together
+    /// with the record it snapshots for a write and asks for it again when that write lands: a different stamp
+    /// means the user edited while the write was in flight, so what reached the store is older than the screen.
+    /// </summary>
+    public string ValueStamp()
+    {
+        var roots = string.Join("|", Roots.Select(root => $"{root.Path}={string.Join(",", root.EnabledTemplateIds)}"));
+        var rules = string.Join(",", CustomRuleToggles.Where(toggle => toggle.IsEnabled).Select(toggle => toggle.RuleId));
+        return string.Join(
+            '\u001f',
+            ProfileName,
+            ExclusionsText,
+            ArchiveDirectory,
+            AgeThresholdDaysText,
+            AllowPermanentDeletion ? "1" : "0",
+            ProtectionLevel.ToString(),
+            roots,
+            rules);
+    }
+
     /// <summary>Builds a profile from the current field values.</summary>
     public Profile BuildProfile(string id)
     {

@@ -823,6 +823,105 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task The_close_waits_for_a_profile_save_that_is_still_running()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        var main = harness.Main;
+        await main.PendingProfileSync;
+        gate!.Armed = true;
+
+        // The editor's save keeps writing after its click returns, and the window used to be able to go away with
+        // that write still running — the profile change lost with nothing left to retry it (pass 17).
+        var save = main.ProfileEditor.SaveCurrentAsync();
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the close must have a profile write to wait for");
+        var closing = main.WaitPendingPersistenceForCloseAsync();
+        closing.IsCompleted.Should().BeFalse("the close waits for the profile write still in flight");
+
+        gate.Release.Set();
+        await closing.WaitAsync(TimeSpan.FromSeconds(10));
+        await save;
+        harness.Dialogs.Messages.Should().BeEmpty("a write that lands inside the bound needs no notice");
+    }
+
+    [Fact]
+    public async Task The_close_waits_for_the_settings_write_a_closed_dialog_left_running()
+    {
+        GatedSettingsStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapSettingsStore = store => gate = new GatedSettingsStore(store));
+        var main = harness.Main;
+        await main.PendingProfileSync;
+        gate!.Armed = true;
+
+        harness.Dialogs.OnShowSettings = settings =>
+        {
+            settings.General.AgeThresholdDaysText = "365";
+
+            // The dialog closes over the write its Save button started; the tab keeps running it on its own.
+            _ = settings.General.SaveCommand.ExecuteAsync(null);
+            return Task.CompletedTask;
+        };
+
+        var open = main.OpenSettingsCommand.ExecuteAsync(null);
+        gate.WriteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the tab's write must be in flight at the close");
+
+        var closing = main.WaitPendingPersistenceForCloseAsync();
+        closing.IsCompleted.Should().BeFalse("the settings write the dialog left running belongs to the close wait");
+
+        gate.Release.Set();
+        await closing.WaitAsync(TimeSpan.FromSeconds(10));
+        await open;
+        harness.SettingsStore.Settings.AgeThresholdDays.Should().Be(365);
+    }
+
+    [Fact]
+    public async Task The_close_wait_bounds_a_profile_save_held_past_its_deadline_and_reports_it()
+    {
+        GatedProfileStore? gate = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store => gate = new GatedProfileStore(store));
+        var main = harness.Main;
+        await main.PendingProfileSync;
+        gate!.Armed = true;
+        var save = main.ProfileEditor.SaveCurrentAsync();
+        gate.Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the close must have a stalled write to bound");
+
+        // A write that never returns may not keep the window alive: the close gives up on its own bound and tells
+        // the user the last change may not have reached the store instead of hanging there.
+        var startedTicks = Environment.TickCount64;
+        await main.WaitPendingPersistenceForCloseAsync();
+        (Environment.TickCount64 - startedTicks).Should().BeGreaterThanOrEqualTo(
+            (int)MainViewModel.CloseFlushTimeout.TotalMilliseconds - 200,
+            "the close gives up only when its bound expires, not before");
+        harness.Dialogs.Messages.Should().ContainSingle(
+            message => message.Title == "Closing" && message.Message.Contains("may not have been saved", StringComparison.Ordinal));
+
+        gate.Release.Set();
+        await save;
+    }
+
+    [Fact]
+    public async Task A_profile_save_that_faulted_does_not_hold_the_close_wait()
+    {
+        FaultyProfileStore? faulty = null;
+        var harness = new MainHarness(configure: h => h.WrapProfileStore = store =>
+        {
+            faulty = new FaultyProfileStore(store) { ThrowOnSave = true };
+            return faulty;
+        });
+        var main = harness.Main;
+        await main.PendingProfileSync;
+
+        var save = main.ProfileEditor.SaveCurrentAsync();
+        var closing = main.WaitPendingPersistenceForCloseAsync();
+
+        await closing.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => save);
+        harness.Dialogs.Messages.Should().BeEmpty("a write that failed is not a write still running");
+        faulty!.ThrowOnSave = false;
+        (await main.ProfileEditor.SaveCurrentAsync())!.Name.Should().Be("Work");
+    }
+
+    [Fact]
     public async Task Cancel_while_paused_resumes_the_gate_and_cancels_remaining_items()
     {
         GatedMeasureFileSystem? gate = null;

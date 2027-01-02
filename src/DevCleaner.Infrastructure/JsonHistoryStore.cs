@@ -22,7 +22,10 @@ public sealed class JsonHistoryStore : IHistoryStore
     /// so two mutations could otherwise interleave their read and their write: the older index snapshot
     /// then lands last and lists runs whose files the other mutation has already removed — rows that
     /// cannot be opened or exported and that survive a restart (refactors/05 review pass 10).
-    /// Reads stay outside the gate: each one is a whole-file read of an atomically written target.
+    /// Index reads take the same gate: a read holds index.json open for reading only, which refuses the delete
+    /// access the atomic replacement needs, so a write that lands beside an open read fails and is dropped —
+    /// leaving the row the gate exists to prevent (refactors/05 review pass 17). The lock is reentrant, so the
+    /// reads the mutations below make from inside it cost nothing extra.
     /// </summary>
     private readonly object _indexGate = new();
 
@@ -69,8 +72,11 @@ public sealed class JsonHistoryStore : IHistoryStore
 
     public IReadOnlyList<HistoryRunSummary> LoadIndex()
     {
-        var index = JsonFileHelper.TryRead<List<HistoryRunSummary>>(IndexPath, _logger) ?? [];
-        return index.OrderByDescending(summary => summary.StartedUtc).ToList();
+        lock (_indexGate)
+        {
+            var index = JsonFileHelper.TryRead<List<HistoryRunSummary>>(IndexPath, _logger) ?? [];
+            return index.OrderByDescending(summary => summary.StartedUtc).ToList();
+        }
     }
 
     public CleanupRunRecord? LoadRun(string runId)

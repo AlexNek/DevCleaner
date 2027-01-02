@@ -350,6 +350,37 @@ public sealed class TemplateEditorViewModelTests
         vm.Name.Should().Be(".NET / C#");
     }
 
+    [Fact]
+    public async Task Saving_a_template_whose_confirmed_delete_is_in_flight_is_refused()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        vm.SelectedTemplate = vm.Templates[2];
+        harness.Dialogs.ConfirmResult = true;
+        gate!.ArmDeletes = true;
+
+        var delete = vm.DeleteTemplateCommand.ExecuteAsync(null);
+        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the delete must be held inside its store write");
+
+        // The reverse of the case the chain fixed, seen from the other side: a save queued behind a delete the user
+        // has already confirmed writes the deleted template back, so it is refused at the click instead.
+        vm.Name = "My cache renamed after the delete";
+        var save = vm.SaveTemplateCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Template 'My cache' is being deleted; its save was not applied.");
+        harness.Rules.SaveUserTemplateCalls.Should().Be(0, "the refused save never reaches the store");
+
+        gate.DeleteRelease.Set();
+        await Task.WhenAll(delete, save);
+
+        harness.Rules.DeletedTemplates.Should().Equal("user-a");
+        harness.Rules.UserTemplates.Should().BeEmpty();
+        vm.Templates.Select(item => item.Template.Id).Should().Equal("dotnet", "javascript-typescript");
+        vm.Name.Should().Be(".NET / C#");
+    }
+
     private static async Task<TemplateEditorViewModel> CreateLoadedAsync()
     {
         var vm = new TemplateEditorViewModel(

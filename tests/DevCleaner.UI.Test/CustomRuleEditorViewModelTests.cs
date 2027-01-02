@@ -290,6 +290,37 @@ public sealed class CustomRuleEditorViewModelTests
         vm.Name.Should().Be("Rule 2");
     }
 
+    [Fact]
+    public async Task Saving_a_rule_whose_confirmed_delete_is_in_flight_is_refused()
+    {
+        GatedRuleStore? gate = null;
+        var harness = new Harness(wrapRules: store => gate = new GatedRuleStore(store));
+        harness.Rules.CustomRules.Add(Rule("rule-2", "Rule 2", "temp"));
+        var vm = harness.ViewModel;
+        await vm.LoadAsync();
+        harness.Dialogs.ConfirmResult = true;
+        gate!.ArmDeletes = true;
+
+        var delete = vm.DeleteRuleCommand.ExecuteAsync(null);
+        gate.DeleteEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the delete must be held inside its store write");
+
+        // The user has already confirmed this rule's removal, so the chain ordering that fixed the reverse case
+        // works against them here: the save is queued behind the delete and its write puts the deleted rule back.
+        vm.Name = "Rule 1 renamed after the delete";
+        var save = vm.SaveRuleCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Custom rule 'Rule 1' is being deleted; its save was not applied.");
+        harness.Rules.SaveCustomRuleCalls.Should().Be(0, "the refused save never reaches the store");
+
+        gate.DeleteRelease.Set();
+        await Task.WhenAll(delete, save);
+
+        harness.Rules.DeletedRules.Should().Equal("rule-1");
+        harness.Rules.CustomRules.Select(rule => rule.Id).Should().Equal("rule-2");
+        vm.Rules.Select(item => item.Rule.Id).Should().Equal("rule-2");
+        vm.Name.Should().Be("Rule 2");
+    }
+
     private static CustomRule Rule(string id, string name, string directoryName)
     {
         return new CustomRule

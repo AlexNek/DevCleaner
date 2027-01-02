@@ -166,6 +166,37 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     public Task FlushSessionSaveAsync() => _session.FlushSessionSaveAsync();
 
     /// <summary>
+    /// The close sequence's wait for the profile and settings persistence a command left running. The editor and a
+    /// settings tab both keep writing after their click returns, and a window that went away mid-write lost the
+    /// change with nothing left to retry it. Waits at most <see cref="CloseFlushTimeout"/>, tells the user when
+    /// that expires, and never faults — a write that failed on the way out has no one left to report to, and must
+    /// not hold the window open (refactors/05 review pass 17).
+    /// </summary>
+    public async Task WaitPendingPersistenceForCloseAsync()
+    {
+        var pending = QuietAsync(Task.WhenAll(PendingProfileSync, _session.PendingSettingsPersistence));
+        if (await Task.WhenAny(pending, Task.Delay(CloseFlushTimeout)).ConfigureAwait(true) == pending)
+        {
+            return;
+        }
+
+        _dialogs.ShowMessage("Closing", "A profile or settings save was still running; the last change may not have been saved.");
+    }
+
+    /// <summary>Ends when <paramref name="work"/> ends, turning any fault into a completed wait.</summary>
+    private static async Task QuietAsync(Task work)
+    {
+        try
+        {
+            await work.ConfigureAwait(true);
+        }
+        catch
+        {
+            // Observed and dropped: the close waits for this either way, and the store keeps the record as it was.
+        }
+    }
+
+    /// <summary>
     /// The close sequence's flush: waits for the queued session writes for at most <see cref="CloseFlushTimeout"/>
     /// so a stalled disk write cannot hold the window open forever. On a timeout the user is told the latest
     /// snapshot may not have been saved; no competing writer is started — the queue's own disposal flush still

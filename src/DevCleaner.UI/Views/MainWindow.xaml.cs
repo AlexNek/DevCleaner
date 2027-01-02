@@ -66,6 +66,10 @@ public partial class MainWindow : FluentWindow
             // history and session writes it makes on winding down are covered by the flush below, and BeginClosing
             // above keeps any new run out while the sequence waits.
             await viewModel.StopCleanupForCloseAsync();
+            // The profile and settings writes a command left running have to reach the store before the window
+            // goes, or the change is lost with no queue left to retry it; the session flush below is bounded the
+            // same way and covers the discovery snapshots.
+            await viewModel.WaitPendingPersistenceForCloseAsync();
             await viewModel.FlushSessionSaveForCloseAsync();
         }
         finally

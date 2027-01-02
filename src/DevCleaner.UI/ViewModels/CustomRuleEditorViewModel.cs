@@ -19,6 +19,13 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
     /// <summary>The save/delete chain queued last; the next one waits for it, so writes cannot commit in reverse order.</summary>
     private Task _operations = Task.CompletedTask;
 
+    /// <summary>
+    /// Rules whose confirmed deletion is queued or still writing. The chain runs a save clicked after that delete
+    /// behind it, and that write would put the deleted rule back on disk and in the list — so such a save is
+    /// refused at the click instead (refactors/05 review pass 17).
+    /// </summary>
+    private readonly HashSet<string> _pendingDeletions = new(StringComparer.OrdinalIgnoreCase);
+
     public CustomRuleEditorViewModel(RuleAuthoringHandler ruleAuthoring, IDialogService dialogs)
     {
         _ruleAuthoring = ruleAuthoring;
@@ -110,6 +117,12 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
+        if (_pendingDeletions.Contains(selected.Rule.Id))
+        {
+            StatusMessage = $"Custom rule '{selected.Rule.Name}' is being deleted; its save was not applied.";
+            return Task.CompletedTask;
+        }
+
         var draft = CurrentDraft();
         return QueueOperation(() => SaveRuleCoreAsync(selected, draft));
     }
@@ -157,7 +170,17 @@ public sealed partial class CustomRuleEditorViewModel : ObservableObject
 
     private async Task DeleteRuleCoreAsync(CustomRule target)
     {
-        await _ruleAuthoring.DeleteCustomRuleAsync(target.Id).ConfigureAwait(true);
+        // Registered here rather than with the confirmation so the refusal window is exactly the delete's own
+        // work: if that work fails, the rule is still listed and a later save of it is legitimate again.
+        _pendingDeletions.Add(target.Id);
+        try
+        {
+            await _ruleAuthoring.DeleteCustomRuleAsync(target.Id).ConfigureAwait(true);
+        }
+        finally
+        {
+            _pendingDeletions.Remove(target.Id);
+        }
 
         // Removed by the id that was deleted rather than by the row captured above: a save queued ahead of the
         // delete replaced that row with a new list item, so the captured object was no longer in the list while

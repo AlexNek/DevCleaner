@@ -18,6 +18,12 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     private readonly ProfileCatalog _catalog;
     private readonly ProfileRootOps _rootOps;
 
+    /// <summary>
+    /// How many times the modal editor has been opened. A save captured the count when its dialog started, so the
+    /// completion can tell whether the dialog it was clicked in is still the current one (pass 17).
+    /// </summary>
+    private int _editorSessions;
+
     public ProfileEditorViewModel(
         ProfileHandler profileHandler,
         RuleAuthoringHandler ruleAuthoring,
@@ -107,16 +113,28 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
             return;
         }
 
+        // A switch still running loads its profile's fields over whatever is on screen, so opening the dialog now
+        // would show the outgoing profile and then have the incoming one written under the user's cursor.
+        if (_catalog.IsSwitchingProfile)
+        {
+            Fields.StatusMessage = "Waiting for the profile switch to finish; try again.";
+            return;
+        }
+
+        _editorSessions++;
         _dialogs.ShowProfileEditor(this);
     }
 
     [RelayCommand]
     private async Task SaveProfileAsync()
     {
-        if (await _catalog.SaveCurrentAsync().ConfigureAwait(true) is not null)
-        {
-            CloseRequested?.Invoke();
-        }
+        // The dialog this click came from, and whether the write ended up covering everything on screen. A newer
+        // dialog has to be left alone, and a save that the user typed over has to stay open so the unsaved text
+        // remains visible instead of disappearing behind a closed window (refactors/05 review pass 17).
+        var session = _editorSessions;
+        if (await _catalog.SaveCurrentAsync().ConfigureAwait(true) is null) return;
+        if (session != _editorSessions || _catalog.LastWriteWasSuperseded) return;
+        CloseRequested?.Invoke();
     }
 
     [RelayCommand]

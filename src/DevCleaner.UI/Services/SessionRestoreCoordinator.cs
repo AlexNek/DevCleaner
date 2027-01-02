@@ -40,6 +40,12 @@ public sealed class SessionRestoreCoordinator(
 
     public UserSettings Settings => _settings;
 
+    /// <summary>
+    /// The settings writes the last settings dialog started and that have not reached the store yet. The dialog
+    /// closes without waiting for them, so the close sequence has to (refactors/05 review pass 17).
+    /// </summary>
+    public Task PendingSettingsPersistence => settingsViewModel.PendingPersistence;
+
     public int AgeThresholdDays => _settings.AgeThresholdDays;
 
     public bool ShowFindingsCharts => _settings.ShowFindingsCharts;

@@ -29,6 +29,28 @@ public sealed class ProfileCatalog(
     private Task _transitions = Task.CompletedTask;
 
     /// <summary>
+    /// Bumped by every selection the user asks for. A command that picks a profile of its own after an await
+    /// compares this against the value it started with, so a profile the user picked while the command was still
+    /// working stays the winner instead of being pulled back by that command's default (pass 17).
+    /// </summary>
+    private int _selectionRequests;
+
+    /// <summary>
+    /// Catalog steps that are running and still have another profile's fields to load. The values on screen belong
+    /// to the profile they are leaving until they finish, so the edit dialog must not open on top of them (pass 17).
+    /// </summary>
+    private int _fieldSwitchesInFlight;
+
+    /// <summary>True while a running switch or command has yet to load the selected profile's fields.</summary>
+    public bool IsSwitchingProfile => _fieldSwitchesInFlight > 0;
+
+    /// <summary>
+    /// Set by the save that ran last when the user edited the fields while its write was in flight: the record that
+    /// reached the store is older than the screen, so a dialog that saves and closes has to stay open (pass 17).
+    /// </summary>
+    public bool LastWriteWasSuperseded { get; private set; }
+
+    /// <summary>
     /// The in-flight work the last selection change or catalog command started (persist the outgoing profile, load
     /// the new fields, then await what the raise set in motion); <see cref="Task.CompletedTask"/> when nothing is
     /// running.
@@ -95,7 +117,12 @@ public sealed class ProfileCatalog(
         }
 
         var saved = owner.Fields.BuildProfile(_loadedProfile.Id);
+        var stamp = owner.Fields.ValueStamp();
         await profileHandler.SaveProfileAsync(saved).ConfigureAwait(true);
+        // The dialog keeps taking input while that write runs, so the user can have edited after this snapshot was
+        // taken. The record on disk is then older than the screen, and whoever asked to close on a finished save
+        // must not treat it as final.
+        LastWriteWasSuperseded = !string.Equals(stamp, owner.Fields.ValueStamp(), StringComparison.Ordinal);
         _loadedProfile = saved;
         var index = IndexOf(saved.Id);
         if (index >= 0)
@@ -118,7 +145,9 @@ public sealed class ProfileCatalog(
             }
         }
 
-        owner.Fields.StatusMessage = $"Saved profile '{saved.Name}'.";
+        owner.Fields.StatusMessage = LastWriteWasSuperseded
+            ? $"Saved profile '{saved.Name}'; what you changed while it saved is not saved yet."
+            : $"Saved profile '{saved.Name}'.";
         owner.RaiseActiveProfileChanged(saved);
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
         return saved;
@@ -161,25 +190,52 @@ public sealed class ProfileCatalog(
     public void ApplyExternalProfile(Profile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        _pendingTransition = profile;
-        _loadedProfile = profile;
-        var index = IndexOf(profile.Id);
+        // Ordered with the catalog's own writes. The switch or save that captured this profile before the decision
+        // was made writes on a pool thread, and its older snapshot would otherwise be the last write the profile
+        // file sees — the decision surviving only in the exclusion text while the row, the loaded record and the
+        // store lost it (refactors/05 review pass 17).
+        var selectionRequests = _selectionRequests;
+        PendingProfileSync = QueueOperation(() => ApplyExternalProfileCoreAsync(profile, selectionRequests));
+    }
+
+    private async Task ApplyExternalProfileCoreAsync(Profile external, int selectionRequests)
+    {
+        // The exclusions come from the decision, everything else from the record that is current by then: a catalog
+        // write that ran while this adoption waited may have landed newer values for the same profile.
+        var latest = owner.Profiles.FirstOrDefault(item =>
+                string.Equals(item.Id, external.Id, StringComparison.OrdinalIgnoreCase))
+            ?? external;
+        var merged = ReferenceEquals(latest, external) ? latest : latest with { Exclusions = external.Exclusions };
+
+        // The fields and the selection belong to this profile only while nothing has moved on to another one.
+        var isLoaded = string.Equals(_loadedProfile?.Id, merged.Id, StringComparison.OrdinalIgnoreCase);
+        if (isLoaded)
+        {
+            _loadedProfile = merged;
+        }
+
+        var index = IndexOf(merged.Id);
         _isLoading = true;
         try
         {
             if (index >= 0)
             {
-                owner.Profiles[index] = profile;
+                owner.Profiles[index] = merged;
             }
 
-            owner.SelectedProfile = owner.Profiles.FirstOrDefault(item =>
-                string.Equals(item.Id, profile.Id, StringComparison.OrdinalIgnoreCase));
-            owner.Fields.UpdateExclusions(profile);
+            if (isLoaded && selectionRequests == _selectionRequests)
+            {
+                _pendingTransition = merged;
+                owner.SelectedProfile = owner.Profiles.FirstOrDefault(item => ReferenceEquals(item, merged));
+                owner.Fields.UpdateExclusions(merged);
+            }
         }
         finally
         {
             _isLoading = false;
         }
+
+        await profileHandler.SaveProfileAsync(merged).ConfigureAwait(true);
     }
 
     /// <summary>Handles a user-driven selection change: persist the previous profile and load the new fields.</summary>
@@ -193,23 +249,27 @@ public sealed class ProfileCatalog(
         if ((_pendingTransition ?? _loadedProfile) is { } current && string.Equals(current.Id, value.Id, StringComparison.OrdinalIgnoreCase)) return;
 
         _pendingTransition = value;
+        _selectionRequests++;
         PendingProfileSync = QueueTransition(value);
     }
 
     public Task NewProfileAsync()
     {
-        var queued = QueueOperation(NewProfileCoreAsync);
+        // Counted at the click, not when the step reaches the head of the chain: a profile the user picks while
+        // this command still waits behind it is newer than the one the command will create.
+        var selectionRequests = _selectionRequests;
+        var queued = QueueOperation(() => WithFieldSwitchPendingAsync(() => NewProfileCoreAsync(selectionRequests)));
         PendingProfileSync = queued;
         return queued;
     }
 
-    private async Task NewProfileCoreAsync()
+    private async Task NewProfileCoreAsync(int selectionRequests)
     {
         await PersistLoadedAsync().ConfigureAwait(true);
         var profile = ProfileHandler.CreateProfile("New profile");
         await profileHandler.SaveProfileAsync(profile).ConfigureAwait(true);
         owner.Profiles.Add(profile);
-        Activate(profile);
+        Activate(CommandSelection(profile, selectionRequests));
         owner.Fields.StatusMessage = "Created a new profile. Add roots and templates, then save.";
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
     }
@@ -226,12 +286,13 @@ public sealed class ProfileCatalog(
             return Task.CompletedTask;
         }
 
-        var queued = QueueOperation(() => DeleteProfileCoreAsync(target));
+        var selectionRequests = _selectionRequests;
+        var queued = QueueOperation(() => WithFieldSwitchPendingAsync(() => DeleteProfileCoreAsync(target, selectionRequests)));
         PendingProfileSync = queued;
         return queued;
     }
 
-    private async Task DeleteProfileCoreAsync(Profile target)
+    private async Task DeleteProfileCoreAsync(Profile target, int selectionRequests)
     {
         // Suspending before the first await closes the window between the drain below and the selection move: a
         // snapshot raised in that window (the mutation flush inside VoidAsync, or an edit during the file delete)
@@ -265,7 +326,7 @@ public sealed class ProfileCatalog(
             owner.Profiles.Add(fallback);
         }
 
-        Activate(owner.Profiles[0]);
+        Activate(CommandSelection(owner.Profiles[0], selectionRequests));
         owner.Fields.StatusMessage = $"Deleted profile '{target.Name}'.";
         await AwaitRaisedProfileSyncAsync().ConfigureAwait(true);
     }
@@ -299,9 +360,38 @@ public sealed class ProfileCatalog(
     /// </summary>
     private Task QueueTransition(Profile requested)
     {
-        var queued = RunTransitionAsync(requested, _transitions);
+        var queued = WithFieldSwitchPendingAsync(() => RunTransitionAsync(requested, _transitions));
         _transitions = queued;
         return queued;
+    }
+
+    /// <summary>
+    /// Marks the span in which the wrapped step still has another profile's fields to load: from the moment it is
+    /// asked for, so a switch waiting behind the chain covers the editor too, until its fields have landed.
+    /// </summary>
+    private async Task WithFieldSwitchPendingAsync(Func<Task> step)
+    {
+        _fieldSwitchesInFlight++;
+        try
+        {
+            await step().ConfigureAwait(true);
+        }
+        finally
+        {
+            _fieldSwitchesInFlight--;
+        }
+    }
+
+    /// <summary>
+    /// The profile a command activates: the one the user picked while the command was still working when that
+    /// profile is still listed, and the command's own default otherwise. Without it, a create or delete that
+    /// finished after the user had moved on pulled the selection back to its own profile and reloaded the fields
+    /// the user was already looking at elsewhere (refactors/05 review pass 17).
+    /// </summary>
+    private Profile CommandSelection(Profile fallback, int selectionRequestsAtStart)
+    {
+        if (selectionRequestsAtStart == _selectionRequests) return fallback;
+        return _pendingTransition is { } requested && IndexOf(requested.Id) >= 0 ? requested : fallback;
     }
 
     /// <summary>
