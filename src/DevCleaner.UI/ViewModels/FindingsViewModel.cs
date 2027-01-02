@@ -206,13 +206,10 @@ public sealed partial class FindingsViewModel : ObservableObject
             return;
         }
 
-        try
+        var result = _investigateHandler.OpenContainingFolder(target.Path);
+        if (!result.Success)
         {
-            _investigateHandler.OpenContainingFolder(target.Path);
-        }
-        catch (Exception ex)
-        {
-            _decisions.ReportStatus($"Could not open folder: {ex.Message}");
+            _decisions.ReportStatus($"Could not open folder: {result.Error}");
         }
     }
 

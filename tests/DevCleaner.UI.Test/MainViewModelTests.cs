@@ -1702,6 +1702,18 @@ public sealed class MainViewModelTests
         harness.Shell.OpenedUrls.Should().Equal(AppInfo.DocumentationUrl);
     }
 
+    [Fact]
+    public void Open_documentation_command_reports_a_link_that_cannot_be_opened()
+    {
+        var harness = new MainHarness();
+        harness.Shell.FailureMessage = "boom";
+
+        harness.Main.OpenDocumentationCommand.Execute(null);
+
+        harness.Main.Progress.StatusText.Should().Be("Could not open documentation: boom");
+        harness.Shell.OpenedUrls.Should().BeEmpty();
+    }
+
     private sealed class MainHarness
     {
         public MainHarness(

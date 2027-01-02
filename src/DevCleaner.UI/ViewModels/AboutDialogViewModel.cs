@@ -59,10 +59,25 @@ public sealed partial class AboutDialogViewModel : ObservableObject, IDisposable
     private void InstallUpdate() => _updateService.InstallUpdate();
 
     [RelayCommand]
-    private void OpenRepository() => _shellService.OpenUrl(AppInfo.RepositoryUrl);
+    private void OpenRepository() => OpenLink(AppInfo.RepositoryUrl);
 
     [RelayCommand]
-    private void OpenDocumentation() => _shellService.OpenUrl(AppInfo.DocumentationUrl);
+    private void OpenDocumentation() => OpenLink(AppInfo.DocumentationUrl);
+
+    /// <summary>
+    /// Opens a link and, when the shell refuses it, writes the reason to the dialog's one status line. The visibility
+    /// flag is raised with the text because the status text block is bound to it, and a dialog opened before any
+    /// check has completed leaves the flag false.
+    /// </summary>
+    private void OpenLink(string url)
+    {
+        var result = _shellService.OpenUrl(url);
+        if (!result.Success)
+        {
+            StatusText = $"Could not open link: {result.Error}";
+            IsStatusVisible = true;
+        }
+    }
 
     [RelayCommand]
     private void Close() => CloseRequested?.Invoke();

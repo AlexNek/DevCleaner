@@ -79,6 +79,27 @@ public sealed class UpdateServiceCheckTests
         gateway.InstalledVersions[0].Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_start_that_throws_ends_the_check_in_a_reported_error(bool reportErrors)
+    {
+        var gateway = new FakeAutoUpdaterGateway { StartException = new InvalidOperationException("feed unreachable") };
+        var service = CreateService(gateway);
+        var events = new List<UpdateCheckCompletedEventArgs>();
+        service.UpdateCheckCompleted += (_, args) => events.Add(args);
+
+        service.CheckForUpdates(reportErrors);
+
+        service.LastCheck.Should().NotBeNull();
+        service.LastCheck!.ErrorMessage.Should().Be("feed unreachable");
+        service.LastCheck.IsUpdateAvailable.Should().BeFalse();
+        events.Should().HaveCount(1);
+        events[0].IsError.Should().BeTrue();
+        events[0].ReportErrors.Should().Be(reportErrors);
+        events[0].Result.Should().BeSameAs(service.LastCheck);
+    }
+
     [Fact]
     public void Check_completion_callback_reports_the_update_the_feed_selected()
     {

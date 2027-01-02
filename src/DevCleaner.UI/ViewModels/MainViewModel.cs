@@ -220,7 +220,14 @@ public sealed partial class MainViewModel : ObservableObject, IMainRunContext
     private void ShowAbout() => _dialogs.ShowAbout();
 
     [RelayCommand]
-    private void OpenDocumentation() => _shellService.OpenUrl(AppInfo.DocumentationUrl);
+    private void OpenDocumentation()
+    {
+        var result = _shellService.OpenUrl(AppInfo.DocumentationUrl);
+        if (!result.Success)
+        {
+            Progress.StatusText = $"Could not open documentation: {result.Error}";
+        }
+    }
 
     // Cancellation needs a run that can be cancelled, so it stays tied to the executing flags and not to the
     // pending reservation, which has no cancellation token, pause gate or completion source yet.

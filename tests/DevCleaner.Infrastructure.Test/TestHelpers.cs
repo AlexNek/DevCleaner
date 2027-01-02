@@ -67,8 +67,16 @@ public sealed class FakeAutoUpdaterGateway : IAutoUpdaterGateway
 
     public List<Version> InstalledVersions { get; } = [];
 
+    /// <summary>When set, <see cref="Start"/> throws it instead of recording the request.</summary>
+    public Exception? StartException { get; set; }
+
     public void Start(string feedUrl, bool reportErrors, Version installedVersion)
     {
+        if (StartException is not null)
+        {
+            throw StartException;
+        }
+
         StartedUrls.Add(feedUrl);
         ReportedErrorFlags.Add(reportErrors);
         InstalledVersions.Add(installedVersion);

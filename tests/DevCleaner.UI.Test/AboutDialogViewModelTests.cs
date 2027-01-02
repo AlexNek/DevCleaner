@@ -113,6 +113,26 @@ public sealed class AboutDialogViewModelTests
     }
 
     [Fact]
+    public void A_link_that_cannot_be_opened_shows_the_reason_on_the_status_line()
+    {
+        var shell = new FakeShellService { FailureMessage = "boom" };
+        // LastCheck is null here, the state where the constructor hides the status line altogether.
+        var vm = new AboutDialogViewModel(new FakeUpdateService(), shell);
+        vm.IsStatusVisible.Should().BeFalse();
+
+        vm.OpenRepositoryCommand.Execute(null);
+
+        vm.StatusText.Should().Be("Could not open link: boom");
+        vm.IsStatusVisible.Should().BeTrue();
+        shell.OpenedUrls.Should().BeEmpty();
+
+        vm.OpenDocumentationCommand.Execute(null);
+
+        vm.StatusText.Should().Be("Could not open link: boom");
+        vm.IsStatusVisible.Should().BeTrue();
+    }
+
+    [Fact]
     public void Close_command_raises_the_close_requested_event()
     {
         var vm = new AboutDialogViewModel(new FakeUpdateService(), new FakeShellService());
