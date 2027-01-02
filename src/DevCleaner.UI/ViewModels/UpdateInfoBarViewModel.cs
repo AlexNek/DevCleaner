@@ -68,7 +68,12 @@ public sealed partial class UpdateInfoBarViewModel : ObservableObject
             return;
         }
 
-        _shellService.OpenUrl(ChangelogUrl);
+        var result = _shellService.OpenUrl(ChangelogUrl);
+        if (!result.Success)
+        {
+            HasError = true;
+            ErrorMessage = $"Could not open release notes: {result.Error}";
+        }
     }
 
     [RelayCommand]

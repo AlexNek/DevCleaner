@@ -126,6 +126,10 @@ public sealed class AboutDialogViewModelTests
         vm.IsStatusVisible.Should().BeTrue();
         shell.OpenedUrls.Should().BeEmpty();
 
+        // Reset so the assertion below tests OpenDocumentationCommand in isolation.
+        vm.StatusText = "";
+        vm.IsStatusVisible = false;
+
         vm.OpenDocumentationCommand.Execute(null);
 
         vm.StatusText.Should().Be("Could not open link: boom");
