@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Changed 
 
 - **Installer unchanged on screen, internals rebuilt under automated tests** — the setup wizard, the update/repair/uninstall maintenance flow and the silent install path were restructured so installer behaviour is covered by tests that run without a real install. The screens, texts, choices, prompts and install, repair and uninstall behaviour are the same as before.
 - **Application internals split into single-purpose services, behaviour unchanged** — the update-check, scan, file-enumeration, cleanup and archive code was decomposed into collaborators that each do one job, and the duplicated same-volume, archive-path and count-wording rules were collapsed to a single definition each. Scanning, cleanup, history, archiving and the update check look and work exactly as before.
